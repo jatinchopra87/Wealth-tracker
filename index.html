@@ -105,6 +105,8 @@
     .btn-primary:hover { background: var(--primary-hover); }
     .btn-emerald { background: var(--emerald); color: #fff; }
     .btn-emerald:hover { background: #047857; }
+    .btn-blue { background: var(--blue); color: #fff; }
+    .btn-blue:hover { background: #1d4ed8; }
     .btn-violet { background: var(--violet); color: #fff; }
     .btn-violet:hover { background: #6d28d9; }
     .btn-outline { background: var(--surface); border-color: var(--border-strong); color: #334155; }
@@ -215,8 +217,8 @@
     }
     .modal-backdrop.open { display: flex; }
     .modal {
-      background: var(--surface); border-radius: 16px; width: 100%; max-width: 580px;
-      max-height: 90vh; overflow-y: auto; box-shadow: var(--shadow-lg);
+      background: var(--surface); border-radius: 16px; width: 100%; max-width: 610px;
+      max-height: 92vh; overflow-y: auto; box-shadow: var(--shadow-lg);
       border: 1px solid var(--border);
     }
     .modal-head {
@@ -234,14 +236,33 @@
       padding: 8px 11px; border: 1px solid var(--border-strong); border-radius: 9px;
       font-size: 13px; background: #fff; outline: none;
     }
-    .field input:focus, .field select:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37,99,235,0.12); }
+    .field input:focus, .field select:focus, .field textarea:focus {
+      border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37,99,235,0.12);
+    }
     .info-box {
       background: var(--surface-alt); border: 1px solid var(--border);
       border-radius: 10px; padding: 11px 13px; font-size: 12px;
     }
     .info-box-emerald { background: var(--emerald-bg); border-color: var(--emerald-border); color: #064e3b; }
+    .info-box-blue { background: var(--blue-bg); border-color: var(--blue-border); color: #1e3a8a; }
     .info-box-amber { background: var(--amber-bg); border-color: var(--amber-border); color: #78350f; }
     .info-box-violet { background: var(--violet-bg); border-color: var(--violet-border); color: #4c1d95; }
+
+    .scan-box {
+      background: linear-gradient(135deg, #eff6ff, #ecfdf5);
+      border: 1px solid var(--blue-border);
+      border-radius: 12px; padding: 12px 14px;
+    }
+    .scan-preview-img {
+      max-height: 150px; width: auto; max-width: 100%; border-radius: 8px;
+      border: 1px solid var(--border-strong); margin-top: 8px; display: block;
+    }
+    .progress-bar-wrap {
+      height: 7px; background: #dbeafe; border-radius: 999px; overflow: hidden; margin-top: 8px;
+    }
+    .progress-bar-fill {
+      height: 100%; background: var(--blue); width: 0%; transition: width 0.2s ease;
+    }
 
     .empty-state {
       text-align: center; padding: 36px 20px; border: 1px dashed var(--border-strong);
@@ -325,6 +346,7 @@
     <div class="flex-wrap">
       <button class="btn btn-primary" onclick="openSavingsModal()">+ Add Savings Account</button>
       <button class="btn btn-emerald" onclick="openFDModal()">+ Add Fixed Deposit (FD)</button>
+      <button class="btn btn-blue" onclick="openFDModal(null, true)">📷 Scan / Import FD</button>
       <button class="btn btn-violet" onclick="openLoyaltyModal()">+ Add Loyalty Wallet</button>
     </div>
     <div class="flex-wrap text-xs text-muted">
@@ -411,7 +433,10 @@
   <section id="tab-fds" class="hidden">
     <div class="section-head">
       <h2>Fixed Deposits</h2>
-      <button class="btn btn-emerald" onclick="openFDModal()">+ Add Fixed Deposit</button>
+      <div class="flex-wrap">
+        <button class="btn btn-blue" onclick="openFDModal(null, true)">📷 Scan / Import FD</button>
+        <button class="btn btn-emerald" onclick="openFDModal()">+ Add Fixed Deposit</button>
+      </div>
     </div>
     <div id="fd-list" class="grid-2"></div>
   </section>
@@ -519,7 +544,7 @@
   </div>
 </div>
 
-<!-- FIXED DEPOSIT MODAL -->
+<!-- FIXED DEPOSIT MODAL (WITH CAMERA SCAN, GALLERY/FILES/DRIVE PICKER & SMS PASTE) -->
 <div class="modal-backdrop" id="fd-modal">
   <div class="modal">
     <div class="modal-head">
@@ -528,6 +553,57 @@
     </div>
     <form class="modal-body" onsubmit="saveFixedDeposit(event)">
       <input type="hidden" id="fd-id" />
+
+      <!-- SMART SCAN & AUTO-FILL PANEL -->
+      <div class="scan-box" id="fd-scan-panel">
+        <div class="flex-between">
+          <div>
+            <strong style="font-size:13px;color:#0f172a;">✨ Auto-Fill FD Details (No Typing Needed)</strong>
+            <div class="text-xs text-muted">Snap your laptop screen, pick a screenshot from Gallery / Files / Google Drive, or paste SMS text</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="togglePasteTextArea()">📋 Paste Text</button>
+        </div>
+
+        <div class="flex-wrap mt-2">
+          <!-- 1. Direct Rear Camera Capture -->
+          <label class="btn btn-sm btn-blue" style="cursor:pointer;">
+            📷 Scan with Camera
+            <input type="file" id="fd-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="handleFDImageScan(event)" />
+          </label>
+
+          <!-- 2. Universal Android/iOS System Picker (Gallery, Photos, Downloads, Files, Google Drive) -->
+          <label class="btn btn-sm btn-emerald" style="cursor:pointer;">
+            🖼️ Gallery / Files / Drive
+            <input type="file" id="fd-gallery-input" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleFDImageScan(event)" />
+          </label>
+        </div>
+
+        <!-- Optional Paste SMS / Netbanking Text Drawer -->
+        <div id="fd-paste-wrap" class="hidden mt-2">
+          <textarea id="fd-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste FD SMS, email confirmation, or copied netbanking text here..."></textarea>
+          <div class="flex-between mt-1">
+            <span class="text-xs text-muted">Extracts bank, principal, rate %, dates & tenure</span>
+            <button type="button" class="btn btn-sm btn-primary" onclick="parseAndFillFDText(document.getElementById('fd-paste-text').value, 'Pasted text')">Extract & Fill</button>
+          </div>
+        </div>
+
+        <!-- Live OCR Progress & Thumbnail -->
+        <div id="fd-scan-status-wrap" class="hidden mt-2">
+          <div class="flex-between text-xs">
+            <strong id="fd-scan-status-text" style="color:#1e3a8a;">Preparing image...</strong>
+            <span id="fd-scan-pct" class="mono">0%</span>
+          </div>
+          <div class="progress-bar-wrap">
+            <div class="progress-bar-fill" id="fd-scan-bar"></div>
+          </div>
+          <img id="fd-scan-thumb" class="scan-preview-img hidden" alt="Scanned FD preview" />
+          <details id="fd-ocr-raw-details" class="hidden mt-2 text-xs">
+            <summary style="cursor:pointer;font-weight:600;color:#334155;">View Recognized Text (Tap to inspect or edit)</summary>
+            <textarea id="fd-ocr-raw-text" rows="3" style="width:100%;margin-top:6px;padding:6px;border-radius:7px;border:1px solid var(--border-strong);font-size:11px;"></textarea>
+            <button type="button" class="btn btn-sm btn-outline mt-1" onclick="parseAndFillFDText(document.getElementById('fd-ocr-raw-text').value, 'Edited OCR text')">Re-Run Extraction on Text</button>
+          </details>
+        </div>
+      </div>
 
       <div class="form-grid">
         <div class="field">
@@ -838,11 +914,11 @@
         </div>
       </div>
       <div class="info-box">
-        <strong>Step 1 — Host over HTTPS (1 minute, free):</strong><br/>
-        Rename this file to <code>index.html</code> inside a folder and drag that folder onto <strong>app.netlify.com/drop</strong> (or GitHub Pages). Browsers require <code>https://</code> for standalone app installation.
+        <strong>GitHub Pages Hosting (Zero Badges, 100% Free):</strong><br/>
+        Upload this file as <code>index.html</code> to a public GitHub repository, enable <strong>Settings → Pages → Deploy from a branch (main)</strong>, and open your <code>github.io</code> URL.
       </div>
       <div class="info-box">
-        <strong>Step 2 — Add to Home Screen:</strong><br/>
+        <strong>Add to Home Screen:</strong><br/>
         • <strong>Android (Chrome):</strong> Open your HTTPS link in Chrome → tap <strong>⋮ Menu → Install app</strong>.<br/>
         • <strong>iPhone / iPad (Safari):</strong> Open your HTTPS link in Safari → tap <strong>Share (↑) → Add to Home Screen → Add</strong>.
       </div>
@@ -858,43 +934,43 @@
    ============================================================================ */
 const BANK_DIRECTORY = [
   // Private Sector Banks
-  { code: "HDFC", name: "HDFC Bank", group: "Private Sector Banks", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.hdfcbank.com/personal/save/deposits/fixed-deposit", note: "HDFC Bank compounds/pays FD interest on 3-month anniversary cycles from booking date (simple interest for <6M); savings interest credits at calendar quarter-end." },
-  { code: "ICICI", name: "ICICI Bank", group: "Private Sector Banks", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.icicibank.com/personal-banking/deposits/fixed-deposit", note: "ICICI Bank compounds cumulative FDs quarterly from booking date; savings interest credits at calendar quarter-end (Mar/Jun/Sep/Dec)." },
-  { code: "AXIS", name: "Axis Bank", group: "Private Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.axisbank.com/retail/deposits/fixed-deposits", note: "Axis Bank aligns quarterly FD interest payouts/compounding to calendar quarter-ends (Mar 31, Jun 30, Sep 30, Dec 31) with pro-rata broken quarters." },
-  { code: "KOTAK", name: "Kotak Mahindra Bank", group: "Private Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.kotak.com/en/personal-banking/deposits/fixed-deposit.html", note: "Kotak Mahindra Bank credits quarterly FD and savings interest at calendar quarter-ends." },
-  { code: "INDUSIND", name: "IndusInd Bank", group: "Private Sector Banks", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.indusind.com/in/en/personal/deposits/fixed-deposit.html", note: "IndusInd Bank compounds quarterly FDs every 3 months from booking date." },
-  { code: "IDFC", name: "IDFC FIRST Bank", group: "Private Sector Banks", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.idfcfirstbank.com/personal-banking/deposits/fixed-deposit", note: "IDFC FIRST Bank credits Savings Account interest MONTHLY (calendar month-end) and compounds FDs quarterly from booking date." },
-  { code: "YES", name: "YES Bank", group: "Private Sector Banks", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.yesbank.in/personal-banking/yes-individual/deposits/fixed-deposit", note: "YES Bank compounds quarterly FDs on booking-date quarter anniversaries." },
-  { code: "FEDERAL", name: "Federal Bank", group: "Private Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.federalbank.co.in/fixed-deposits", note: "Federal Bank follows calendar quarter-end interest compounding/payouts." },
-  { code: "RBL", name: "RBL Bank", group: "Private Sector Banks", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.rblbank.com/personal-banking/deposits/fixed-deposits", note: "RBL Bank compounds quarterly FDs on 3-month anniversaries from deposit start date." },
-  { code: "BANDHAN", name: "Bandhan Bank", group: "Private Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://bandhanbank.com/personal/deposits/fixed-deposits", note: "Bandhan Bank credits quarterly FD and savings interest at calendar quarter-ends." },
-  { code: "SIB", name: "South Indian Bank", group: "Private Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.southindianbank.com/content/personal-banking/fixed-deposits/68", note: "South Indian Bank uses calendar quarter-end compounding/payouts." },
-  { code: "KBL", name: "Karnataka Bank", group: "Private Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://karnatakabank.com/personal/deposits/fixed-deposits", note: "Karnataka Bank compounds FD interest at calendar quarter-ends." },
-  { code: "DCB", name: "DCB Bank", group: "Private Sector Banks", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.dcbbank.com/personal-banking/deposits/fixed-deposits", note: "DCB Bank compounds quarterly FDs from booking date." },
-  { code: "IDBI", name: "IDBI Bank", group: "Private Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.idbibank.in/fixed-deposit.aspx", note: "IDBI Bank aligns quarterly FD interest payouts/compounding with calendar quarter-ends." },
+  { code: "HDFC", name: "HDFC Bank", group: "Private Sector Banks", keywords: ["hdfc"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.hdfcbank.com/personal/save/deposits/fixed-deposit", note: "HDFC Bank compounds/pays FD interest on 3-month anniversary cycles from booking date (simple interest for <6M); savings interest credits at calendar quarter-end." },
+  { code: "ICICI", name: "ICICI Bank", group: "Private Sector Banks", keywords: ["icici"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.icicibank.com/personal-banking/deposits/fixed-deposit", note: "ICICI Bank compounds cumulative FDs quarterly from booking date; savings interest credits at calendar quarter-end (Mar/Jun/Sep/Dec)." },
+  { code: "AXIS", name: "Axis Bank", group: "Private Sector Banks", keywords: ["axis"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.axisbank.com/retail/deposits/fixed-deposits", note: "Axis Bank aligns quarterly FD interest payouts/compounding to calendar quarter-ends (Mar 31, Jun 30, Sep 30, Dec 31) with pro-rata broken quarters." },
+  { code: "KOTAK", name: "Kotak Mahindra Bank", group: "Private Sector Banks", keywords: ["kotak"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.kotak.com/en/personal-banking/deposits/fixed-deposit.html", note: "Kotak Mahindra Bank credits quarterly FD and savings interest at calendar quarter-ends." },
+  { code: "INDUSIND", name: "IndusInd Bank", group: "Private Sector Banks", keywords: ["indusind"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.indusind.com/in/en/personal/deposits/fixed-deposit.html", note: "IndusInd Bank compounds quarterly FDs every 3 months from booking date." },
+  { code: "IDFC", name: "IDFC FIRST Bank", group: "Private Sector Banks", keywords: ["idfc"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.idfcfirstbank.com/personal-banking/deposits/fixed-deposit", note: "IDFC FIRST Bank credits Savings Account interest MONTHLY (calendar month-end) and compounds FDs quarterly from booking date." },
+  { code: "YES", name: "YES Bank", group: "Private Sector Banks", keywords: ["yes bank", "yesbank"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.yesbank.in/personal-banking/yes-individual/deposits/fixed-deposit", note: "YES Bank compounds quarterly FDs on booking-date quarter anniversaries." },
+  { code: "FEDERAL", name: "Federal Bank", group: "Private Sector Banks", keywords: ["federal"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.federalbank.co.in/fixed-deposits", note: "Federal Bank follows calendar quarter-end interest compounding/payouts." },
+  { code: "RBL", name: "RBL Bank", group: "Private Sector Banks", keywords: ["rbl"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.rblbank.com/personal-banking/deposits/fixed-deposits", note: "RBL Bank compounds quarterly FDs on 3-month anniversaries from deposit start date." },
+  { code: "BANDHAN", name: "Bandhan Bank", group: "Private Sector Banks", keywords: ["bandhan"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://bandhanbank.com/personal/deposits/fixed-deposits", note: "Bandhan Bank credits quarterly FD and savings interest at calendar quarter-ends." },
+  { code: "SIB", name: "South Indian Bank", group: "Private Sector Banks", keywords: ["south indian"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.southindianbank.com/content/personal-banking/fixed-deposits/68", note: "South Indian Bank uses calendar quarter-end compounding/payouts." },
+  { code: "KBL", name: "Karnataka Bank", group: "Private Sector Banks", keywords: ["karnataka"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://karnatakabank.com/personal/deposits/fixed-deposits", note: "Karnataka Bank compounds FD interest at calendar quarter-ends." },
+  { code: "DCB", name: "DCB Bank", group: "Private Sector Banks", keywords: ["dcb"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.dcbbank.com/personal-banking/deposits/fixed-deposits", note: "DCB Bank compounds quarterly FDs from booking date." },
+  { code: "IDBI", name: "IDBI Bank", group: "Private Sector Banks", keywords: ["idbi"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.idbibank.in/fixed-deposit.aspx", note: "IDBI Bank aligns quarterly FD interest payouts/compounding with calendar quarter-ends." },
 
   // Public Sector Banks (All 12 PSBs)
-  { code: "SBI", name: "State Bank of India (SBI)", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://sbi.co.in/web/personal-banking/investments-deposits/deposits/fixed-deposit", note: "SBI pays non-cumulative FD interest on calendar quarter-ends (or monthly/anniversary per scheme) and compounds STDR quarterly; savings credits on Mar 31 / Jun 30 / Sep 30 / Dec 31." },
-  { code: "BOB", name: "Bank of Baroda", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.bankofbaroda.in/personal-banking/accounts/term-deposits", note: "Bank of Baroda credits quarterly FD interest at calendar quarter-ends with pro-rata initial/final stubs." },
-  { code: "PNB", name: "Punjab National Bank (PNB)", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.pnbindia.in/fixed-deposit.html", note: "PNB credits quarterly FD and savings interest at calendar quarter-ends." },
-  { code: "CANARA", name: "Canara Bank", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://canarabank.com/pages/Fixed-Deposit", note: "Canara Bank follows calendar quarter-end interest payout/compounding schedules." },
-  { code: "UNION", name: "Union Bank of India", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.unionbankofindia.co.in/english/fixed-deposit.aspx", note: "Union Bank of India credits quarterly FD interest at calendar quarter-ends." },
-  { code: "INDIAN", name: "Indian Bank", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.indianbank.in/departments/deposit-products/", note: "Indian Bank credits quarterly FD and savings interest at calendar quarter-ends." },
-  { code: "BOI", name: "Bank of India", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://bankofindia.co.in/fixed-deposit", note: "Bank of India uses calendar quarter-end interest cycles." },
-  { code: "CBI", name: "Central Bank of India", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.centralbankofindia.co.in/en/deposit-schemes", note: "Central Bank of India credits quarterly interest at calendar quarter-ends." },
-  { code: "BOM", name: "Bank of Maharashtra", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://bankofmaharashtra.in/term-deposits", note: "Bank of Maharashtra aligns quarterly interest payouts to calendar quarter-ends." },
-  { code: "IOB", name: "Indian Overseas Bank (IOB)", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.iob.in/Term_Deposits", note: "Indian Overseas Bank credits quarterly FD and savings interest at calendar quarter-ends." },
-  { code: "UCO", name: "UCO Bank", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.ucobank.com/en/term-deposit", note: "UCO Bank follows calendar quarter-end interest payouts/compounding." },
-  { code: "PSB", name: "Punjab & Sind Bank", group: "Public Sector Banks", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://punjabandsindbank.co.in/content/fixed-deposit", note: "Punjab & Sind Bank credits quarterly FD interest at calendar quarter-ends." },
+  { code: "SBI", name: "State Bank of India (SBI)", group: "Public Sector Banks", keywords: ["state bank", "sbi"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://sbi.co.in/web/personal-banking/investments-deposits/deposits/fixed-deposit", note: "SBI pays non-cumulative FD interest on calendar quarter-ends (or monthly/anniversary per scheme) and compounds STDR quarterly; savings credits on Mar 31 / Jun 30 / Sep 30 / Dec 31." },
+  { code: "BOB", name: "Bank of Baroda", group: "Public Sector Banks", keywords: ["bank of baroda", "baroda"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.bankofbaroda.in/personal-banking/accounts/term-deposits", note: "Bank of Baroda credits quarterly FD interest at calendar quarter-ends with pro-rata initial/final stubs." },
+  { code: "PNB", name: "Punjab National Bank (PNB)", group: "Public Sector Banks", keywords: ["punjab national", "pnb"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.pnbindia.in/fixed-deposit.html", note: "PNB credits quarterly FD and savings interest at calendar quarter-ends." },
+  { code: "CANARA", name: "Canara Bank", group: "Public Sector Banks", keywords: ["canara"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://canarabank.com/pages/Fixed-Deposit", note: "Canara Bank follows calendar quarter-end interest payout/compounding schedules." },
+  { code: "UNION", name: "Union Bank of India", group: "Public Sector Banks", keywords: ["union bank"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.unionbankofindia.co.in/english/fixed-deposit.aspx", note: "Union Bank of India credits quarterly FD interest at calendar quarter-ends." },
+  { code: "INDIAN", name: "Indian Bank", group: "Public Sector Banks", keywords: ["indian bank"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.indianbank.in/departments/deposit-products/", note: "Indian Bank credits quarterly FD and savings interest at calendar quarter-ends." },
+  { code: "BOI", name: "Bank of India", group: "Public Sector Banks", keywords: ["bank of india"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://bankofindia.co.in/fixed-deposit", note: "Bank of India uses calendar quarter-end interest cycles." },
+  { code: "CBI", name: "Central Bank of India", group: "Public Sector Banks", keywords: ["central bank"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.centralbankofindia.co.in/en/deposit-schemes", note: "Central Bank of India credits quarterly interest at calendar quarter-ends." },
+  { code: "BOM", name: "Bank of Maharashtra", group: "Public Sector Banks", keywords: ["maharashtra"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://bankofmaharashtra.in/term-deposits", note: "Bank of Maharashtra aligns quarterly interest payouts to calendar quarter-ends." },
+  { code: "IOB", name: "Indian Overseas Bank (IOB)", group: "Public Sector Banks", keywords: ["overseas", "iob"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.iob.in/Term_Deposits", note: "Indian Overseas Bank credits quarterly FD and savings interest at calendar quarter-ends." },
+  { code: "UCO", name: "UCO Bank", group: "Public Sector Banks", keywords: ["uco"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.ucobank.com/en/term-deposit", note: "UCO Bank follows calendar quarter-end interest payouts/compounding." },
+  { code: "PSB", name: "Punjab & Sind Bank", group: "Public Sector Banks", keywords: ["punjab & sind", "punjab and sind"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://punjabandsindbank.co.in/content/fixed-deposit", note: "Punjab & Sind Bank credits quarterly FD interest at calendar quarter-ends." },
 
   // Small Finance, Foreign & Post Office
-  { code: "AUSFB", name: "AU Small Finance Bank", group: "Small Finance, Foreign & Govt", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.aubank.in/personal-banking/deposits/fixed-deposit", note: "AU SFB credits Savings Account interest MONTHLY and compounds FDs quarterly from booking date." },
-  { code: "EQUITAS", name: "Equitas Small Finance Bank", group: "Small Finance, Foreign & Govt", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.equitasbank.com/fixed-deposit", note: "Equitas SFB credits Savings interest MONTHLY and compounds FDs quarterly from booking date." },
-  { code: "UJJIVAN", name: "Ujjivan Small Finance Bank", group: "Small Finance, Foreign & Govt", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.ujjivansfb.in/personal/deposits/regular-fixed-deposit", note: "Ujjivan SFB credits Savings interest MONTHLY and compounds FDs quarterly from start date." },
-  { code: "SURYODAY", name: "Suryoday Small Finance Bank", group: "Small Finance, Foreign & Govt", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.suryodaybank.com/deposits/fixed-deposit", note: "Suryoday SFB compounds quarterly FDs on booking-date anniversaries." },
-  { code: "SCB", name: "Standard Chartered Bank India", group: "Small Finance, Foreign & Govt", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.sc.com/in/deposits/fixed-deposits/", note: "Standard Chartered India compounds FDs quarterly from booking date." },
-  { code: "POST", name: "India Post (POTD / SCSS)", group: "Small Finance, Foreign & Govt", fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.indiapost.gov.in/Financial/Pages/Content/Post-Office-Saving-Schemes.aspx", note: "SCSS pays quarterly on Mar 31 / Jun 30 / Sep 30 / Dec 31; Post Office Time Deposit (POTD) compounds quarterly and pays annually." },
-  { code: "CUSTOM", name: "Other / Custom Bank or NBFC", group: "Small Finance, Foreign & Govt", fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "", note: "Enter your custom bank/NBFC name and select its interest quarter rule manually." }
+  { code: "AUSFB", name: "AU Small Finance Bank", group: "Small Finance, Foreign & Govt", keywords: ["au small", "au bank", "aubank"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.aubank.in/personal-banking/deposits/fixed-deposit", note: "AU SFB credits Savings Account interest MONTHLY and compounds FDs quarterly from booking date." },
+  { code: "EQUITAS", name: "Equitas Small Finance Bank", group: "Small Finance, Foreign & Govt", keywords: ["equitas"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.equitasbank.com/fixed-deposit", note: "Equitas SFB credits Savings interest MONTHLY and compounds FDs quarterly from booking date." },
+  { code: "UJJIVAN", name: "Ujjivan Small Finance Bank", group: "Small Finance, Foreign & Govt", keywords: ["ujjivan"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.ujjivansfb.in/personal/deposits/regular-fixed-deposit", note: "Ujjivan SFB credits Savings interest MONTHLY and compounds FDs quarterly from start date." },
+  { code: "SURYODAY", name: "Suryoday Small Finance Bank", group: "Small Finance, Foreign & Govt", keywords: ["suryoday"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.suryodaybank.com/deposits/fixed-deposit", note: "Suryoday SFB compounds quarterly FDs on booking-date anniversaries." },
+  { code: "SCB", name: "Standard Chartered Bank India", group: "Small Finance, Foreign & Govt", keywords: ["standard chartered"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.sc.com/in/deposits/fixed-deposits/", note: "Standard Chartered India compounds FDs quarterly from booking date." },
+  { code: "POST", name: "India Post (POTD / SCSS)", group: "Small Finance, Foreign & Govt", keywords: ["india post", "post office", "scss", "potd"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.indiapost.gov.in/Financial/Pages/Content/Post-Office-Saving-Schemes.aspx", note: "SCSS pays quarterly on Mar 31 / Jun 30 / Sep 30 / Dec 31; Post Office Time Deposit (POTD) compounds quarterly and pays annually." },
+  { code: "CUSTOM", name: "Other / Custom Bank or NBFC", group: "Small Finance, Foreign & Govt", keywords: [], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "", note: "Enter your custom bank/NBFC name and select its interest quarter rule manually." }
 ];
 
 /* ============================================================================
@@ -979,9 +1055,6 @@ function isLeapYear(y) {
   return (y % 4 === 0 && y % 100 !== 0) || (y % 400 === 0);
 }
 
-/**
- * Exact Day-Count Interest splitting across leap (366) and non-leap (365) calendar years
- */
 function calcDayCountInterest(principal, annualRatePct, startISO, endISO) {
   if (principal <= 0 || annualRatePct <= 0 || endISO <= startISO) return 0;
   let cursor = startISO;
@@ -1038,7 +1111,275 @@ function nextFDPayoutBoundary(fd, cursorISO) {
 }
 
 /* ============================================================================
-   4. STATE & PERSISTENCE (WITH VALIDATION & STORAGE GUARD)
+   4. CAMERA SCAN, GALLERY / FILES / DRIVE IMAGE OCR & SMART FD TEXT PARSER
+   ============================================================================ */
+let tesseractLoaderPromise = null;
+
+function togglePasteTextArea() {
+  document.getElementById("fd-paste-wrap").classList.toggle("hidden");
+}
+
+function setScanProgress(text, pct) {
+  const wrap = document.getElementById("fd-scan-status-wrap");
+  wrap.classList.remove("hidden");
+  document.getElementById("fd-scan-status-text").textContent = text;
+  document.getElementById("fd-scan-pct").textContent = Math.round(pct) + "%";
+  document.getElementById("fd-scan-bar").style.width = Math.min(100, Math.max(0, pct)) + "%";
+}
+
+function loadTesseractLibrary() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (tesseractLoaderPromise) return tesseractLoaderPromise;
+  tesseractLoaderPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    script.async = true;
+    script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error("OCR engine unavailable"));
+    script.onerror = () => {
+      tesseractLoaderPromise = null;
+      reject(new Error("Could not load on-device OCR engine (check internet connection on first scan)."));
+    };
+    document.head.appendChild(script);
+  });
+  return tesseractLoaderPromise;
+}
+
+/**
+ * Downscales and boosts contrast/grayscale of camera photos of laptop screens for sharper OCR
+ */
+function preprocessImageForOCR(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Unable to read selected image file."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image format."));
+      img.onload = () => {
+        const thumbEl = document.getElementById("fd-scan-thumb");
+        thumbEl.src = reader.result;
+        thumbEl.classList.remove("hidden");
+
+        const maxDim = 1800;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          const scale = maxDim / Math.max(w, h);
+          w = Math.round(w * scale);
+          h = Math.round(h * scale);
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+
+        // Gentle grayscale + contrast boost to combat laptop screen glare
+        try {
+          const imgData = ctx.getImageData(0, 0, w, h);
+          const d = imgData.data;
+          const contrast = 1.25;
+          const intercept = 128 * (1 - contrast);
+          for (let i = 0; i < d.length; i += 4) {
+            const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            const adj = Math.min(255, Math.max(0, lum * contrast + intercept));
+            d[i] = d[i + 1] = d[i + 2] = adj;
+          }
+          ctx.putImageData(imgData, 0, 0);
+        } catch (e) {
+          // Fallback to unadjusted canvas if pixel manipulation is restricted
+        }
+        resolve(canvas);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function handleFDImageScan(event) {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+
+  try {
+    setScanProgress("Enhancing image contrast...", 12);
+    const processedCanvas = await preprocessImageForOCR(file);
+
+    setScanProgress("Loading on-device OCR reader...", 25);
+    const Tesseract = await loadTesseractLibrary();
+
+    const result = await Tesseract.recognize(processedCanvas, "eng", {
+      logger: m => {
+        if (m.status === "recognizing text" && typeof m.progress === "number") {
+          setScanProgress("Reading FD numbers & dates...", 30 + m.progress * 65);
+        }
+      }
+    });
+
+    const rawText = (result?.data?.text || "").trim();
+    document.getElementById("fd-ocr-raw-details").classList.remove("hidden");
+    document.getElementById("fd-ocr-raw-text").value = rawText;
+
+    if (!rawText) {
+      setScanProgress("No readable text detected — try moving closer or reducing screen glare.", 100);
+      return;
+    }
+
+    parseAndFillFDText(rawText, file.name || "Scanned image");
+  } catch (err) {
+    setScanProgress("Scan note: " + err.message, 100);
+  }
+}
+
+const MONTH_MAP = {
+  jan: "01", january: "01", feb: "02", february: "02", mar: "03", march: "03",
+  apr: "04", april: "04", may: "05", jun: "06", june: "06", jul: "07", july: "07",
+  aug: "08", august: "08", sep: "09", sept: "09", september: "09",
+  oct: "10", october: "10", nov: "11", november: "11", dec: "12", december: "12"
+};
+
+function normalizeExtractedDate(raw) {
+  if (!raw) return null;
+  const clean = raw.trim();
+  // YYYY-MM-DD or YYYY/MM/DD
+  let m = clean.match(/(20\d{2})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+
+  // DD-MM-YYYY or DD/MM/YYYY
+  m = clean.match(/(\d{1,2})[-\/.](\d{1,2})[-\/.](20\d{2}|\d{2})/);
+  if (m) {
+    const year = m[3].length === 2 ? "20" + m[3] : m[3];
+    const day = Number(m[1]);
+    const mon = Number(m[2]);
+    if (mon >= 1 && mon <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+
+  // DD-MMM-YYYY or DD MMM YYYY (e.g., 15-Aug-2026 or 15 Aug 2026)
+  m = clean.match(/(\d{1,2})[-\s\/]+([A-Za-z]{3,9})[-\s\/,]+(20\d{2}|\d{2})/);
+  if (m) {
+    const mon = MONTH_MAP[m[2].toLowerCase()];
+    if (mon) {
+      const year = m[3].length === 2 ? "20" + m[3] : m[3];
+      return `${year}-${mon}-${m[1].padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+function parseAndFillFDText(text, sourceLabel) {
+  if (!text || !text.trim()) return;
+  const lower = text.toLowerCase();
+  const detected = [];
+
+  // 1. Detect Bank
+  for (const bank of BANK_DIRECTORY) {
+    if (bank.code === "CUSTOM") continue;
+    if (bank.keywords.some(kw => lower.includes(kw))) {
+      document.getElementById("fd-bank-code").value = bank.code;
+      onFDBankChange();
+      detected.push(`Bank: ${bank.name}`);
+      break;
+    }
+  }
+
+  // 2. Detect FD / Receipt / Account Number
+  const receiptMatch = text.match(/(?:fd|deposit|receipt|a\/c|acct|account|ref|no\.?)\s*(?:no\.?|number|#|:|-)?\s*([A-Z0-9*X]{4,18})/i);
+  if (receiptMatch && receiptMatch[1] && /\d/.test(receiptMatch[1])) {
+    const cleanId = receiptMatch[1].replace(/^[*X]+/i, "••");
+    document.getElementById("fd-label").value = `FD ${cleanId}`;
+    detected.push(`ID: ${cleanId}`);
+  } else if (!document.getElementById("fd-label").value.trim()) {
+    document.getElementById("fd-label").value = "Scanned FD";
+  }
+
+  // 3. Detect Interest Rate (% p.a.)
+  const rateMatches = [...text.matchAll(/(\d{1,2}\.\d{1,2})\s*%/g)].map(m => Number(m[1]));
+  const validRate = rateMatches.find(r => r >= 2.5 && r <= 15.5);
+  if (validRate) {
+    document.getElementById("fd-rate").value = validRate.toFixed(2);
+    detected.push(`Rate: ${validRate}%`);
+  }
+
+  // 4. Detect Principal & Optional Maturity Amount
+  const currencyMatches = [...text.matchAll(/(?:₹|rs\.?|inr|principal|amount|deposit)\s*[:\-]?\s*([0-9,]{3,14}(?:\.\d{1,2})?)/gi)]
+    .map(m => Number(m[1].replace(/,/g, "")))
+    .filter(n => !isNaN(n) && n >= 1000 && n <= 1000000000);
+
+  // Also check standalone Indian comma-formatted numbers (e.g. 5,00,000 or 250,000)
+  const commaNums = [...text.matchAll(/\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?/g)]
+    .map(m => Number(m[0].replace(/,/g, "")))
+    .filter(n => !isNaN(n) && n >= 1000);
+
+  const allAmounts = [...new Set([...currencyMatches, ...commaNums])].sort((a, b) => a - b);
+  if (allAmounts.length >= 1) {
+    const principal = allAmounts[0];
+    document.getElementById("fd-principal").value = principal;
+    detected.push(`Principal: ${formatINR(principal)}`);
+    if (allAmounts.length >= 2 && allAmounts[1] > principal && allAmounts[1] < principal * 2.5) {
+      document.getElementById("fd-receipt-override").value = allAmounts[1];
+      detected.push(`Maturity Val: ${formatINR(allAmounts[1])}`);
+    }
+  }
+
+  // 5. Detect Dates (Booking Date & Maturity Date)
+  const rawDateTokens = [
+    ...text.matchAll(/(?:\d{1,2}[-\/\.](?:\d{1,2}|[A-Za-z]{3,9})[-\/\.](?:20\d{2}|\d{2})|20\d{2}[-\/\.]\d{1,2}[-\/\.]\d{1,2})/g)
+  ].map(m => normalizeExtractedDate(m[0])).filter(Boolean);
+
+  const uniqueDates = [...new Set(rawDateTokens)].sort();
+  if (uniqueDates.length >= 1) {
+    document.getElementById("fd-start").value = uniqueDates[0];
+    onFDStartChange();
+    detected.push(`Start: ${uniqueDates[0]}`);
+  }
+
+  // 6. Detect Tenure (Explicit Months/Days/Years OR computed from Start -> Maturity Date)
+  const tenureMatch = text.match(/(\d{1,4})\s*(months?|mos?|days?|years?|yrs?)/i);
+  if (tenureMatch) {
+    const val = Number(tenureMatch[1]);
+    const unitRaw = tenureMatch[2].toLowerCase();
+    if (unitRaw.startsWith("day")) {
+      document.getElementById("fd-tenure-unit").value = "DAYS";
+      document.getElementById("fd-tenure-val").value = Math.min(3650, val);
+      detected.push(`Tenure: ${val}d`);
+    } else if (unitRaw.startsWith("year") || unitRaw.startsWith("yr")) {
+      document.getElementById("fd-tenure-unit").value = "MONTHS";
+      document.getElementById("fd-tenure-val").value = Math.min(120, val * 12);
+      detected.push(`Tenure: ${val * 12}m`);
+    } else {
+      document.getElementById("fd-tenure-unit").value = "MONTHS";
+      document.getElementById("fd-tenure-val").value = Math.min(120, val);
+      detected.push(`Tenure: ${val}m`);
+    }
+  } else if (uniqueDates.length >= 2) {
+    const diffDays = daysBetween(uniqueDates[0], uniqueDates[uniqueDates.length - 1]);
+    if (diffDays >= 7 && diffDays <= 3650) {
+      document.getElementById("fd-tenure-unit").value = "DAYS";
+      document.getElementById("fd-tenure-val").value = diffDays;
+      detected.push(`Tenure: ${diffDays}d (to ${uniqueDates[uniqueDates.length - 1]})`);
+    }
+  }
+
+  // 7. Detect Payout Mode (Cumulative vs Quarterly/Monthly Payout)
+  if (/non[-\s]?cumulative|quarterly\s*payout|monthly\s*payout|interest\s*payout/i.test(text)) {
+    document.getElementById("fd-payout-mode").value = "CREDIT_SAVINGS";
+    onFDPayoutOrMaturityChange();
+  } else if (/cumulative|reinvest/i.test(text)) {
+    document.getElementById("fd-payout-mode").value = "REINVEST";
+    onFDPayoutOrMaturityChange();
+  }
+
+  updateFDPreview();
+  const summary = detected.length
+    ? `Auto-filled (${detected.join(" • ")}) — please verify below before saving.`
+    : `Text read from ${sourceLabel}, but standard FD labels weren't matched. Check 'View Recognized Text' or fill fields manually.`;
+  setScanProgress(summary, 100);
+}
+
+/* ============================================================================
+   5. STATE & PERSISTENCE (WITH VALIDATION & STORAGE GUARD)
    ============================================================================ */
 const STORAGE_KEY = "nidhivault_state_v2";
 let state = null;
@@ -1114,7 +1455,6 @@ function loadState() {
     state = defaultState();
   }
 
-  // CRITICAL FIX #1: Automatically catch up to real today's date unless Demo Time-Travel Mode is active
   if (!state.demoMode) {
     if (!state.trackerDate || state.trackerDate < today) {
       state.trackerDate = today;
@@ -1125,7 +1465,7 @@ function loadState() {
 }
 
 /* ============================================================================
-   5. AUTOMATED FINANCIAL & LOYALTY ENGINE (BUGS 1–5 FIXED)
+   6. AUTOMATED FINANCIAL & LOYALTY ENGINE
    ============================================================================ */
 function addLedgerEntry(dateISO, memberId, category, description, amountDisplay) {
   state.ledger.unshift({
@@ -1139,10 +1479,6 @@ function addLedgerEntry(dateISO, memberId, category, description, amountDisplay)
   if (state.ledger.length > 300) state.ledger.length = 300;
 }
 
-/**
- * Ensures an FD that routes funds to savings always has a valid destination savings account
- * (Critical Fix #2: Zero disappearing money)
- */
 function resolveOrProvisionTargetSavings(fd) {
   let target = state.savings.find(s => s.id === fd.linkedSavingsId);
   if (target) return target;
@@ -1168,13 +1504,10 @@ function resolveOrProvisionTargetSavings(fd) {
   return autoWallet;
 }
 
-/**
- * Pure simulation helper used BOTH by the live FD Modal preview and the engine
- */
 function simulateFDSchedule(params) {
   let {
     principal, rate, startDate, maturityDate, quarterStrategy,
-    payoutMode, maturityInst, receiptOverride, targetEndDate
+    payoutMode, receiptOverride, targetEndDate
   } = params;
 
   let currentVal = Number(principal);
@@ -1196,7 +1529,6 @@ function simulateFDSchedule(params) {
 
     let periodInterest = calcDayCountInterest(currentVal, Number(rate), cursor, nextDate);
 
-    // Apply bank receipt maturity override cleanly on final maturity boundary if specified
     if (nextDate === maturityDate && Number(receiptOverride) > 0) {
       const targetMaturityTotal = Number(receiptOverride);
       if (payoutMode === "REINVEST") {
@@ -1218,12 +1550,7 @@ function simulateFDSchedule(params) {
     cursor = nextDate;
   }
 
-  return {
-    currentVal,
-    totalInterestEarned,
-    paidToSavings,
-    cursor
-  };
+  return { currentVal, totalInterestEarned, paidToSavings, cursor };
 }
 
 function processSavingsAccountUpTo(sav, targetDate) {
@@ -1296,7 +1623,6 @@ function processFDUpTo(fd, targetDate) {
 
     fd.lastCreditedDate = nextBoundary;
 
-    // Handle Maturity Event
     if (nextBoundary === fd.maturityDate) {
       const origStart = fd.startDate;
       const origMat = fd.maturityDate;
@@ -1343,7 +1669,6 @@ function processFDUpTo(fd, targetDate) {
           formatINR(fd.principal)
         );
       } else {
-        // RENEW_ALL
         fd.principal = fd.currentValue;
         fd.startDate = nextBoundary;
         fd.maturityDate = fd.tenureUnit === "DAYS"
@@ -1363,9 +1688,6 @@ function processFDUpTo(fd, targetDate) {
   }
 }
 
-/**
- * Per-Batch FIFO Loyalty Expiry Engine
- */
 function computeBatchExpiryISO(wallet, earnedDateISO) {
   const prog = LOYALTY_PROGRAMS.find(p => p.code === wallet.programCode) || LOYALTY_PROGRAMS[LOYALTY_PROGRAMS.length - 1];
   const effectivePolicy = wallet.policyOverride && wallet.policyOverride !== "PROGRAM_DEFAULT"
@@ -1399,7 +1721,6 @@ function processLoyaltyWalletUpTo(wallet, targetDate) {
   if (!Array.isArray(wallet.batches)) wallet.batches = [];
   const prog = LOYALTY_PROGRAMS.find(p => p.code === wallet.programCode) || LOYALTY_PROGRAMS[LOYALTY_PROGRAMS.length - 1];
 
-  // Check card inactivity rule (e.g., HDFC/Axis 365-day zero-transaction lapse)
   if (prog.inactivityResetMonths > 0 && wallet.lastActivityDate) {
     const inactivityDeadline = addMonthsClampedISO(wallet.lastActivityDate, prog.inactivityResetMonths);
     if (inactivityDeadline <= targetDate) {
@@ -1449,7 +1770,7 @@ function syncAllUpToTrackerDate() {
 }
 
 /* ============================================================================
-   6. FORMATTING & ESCAPING HELPERS
+   7. FORMATTING & ESCAPING HELPERS
    ============================================================================ */
 function esc(str) {
   return String(str ?? "")
@@ -1476,7 +1797,7 @@ function filteredByMember(list) {
 }
 
 /* ============================================================================
-   7. UI ACTIONS & EVENT HANDLERS
+   8. UI ACTIONS & EVENT HANDLERS
    ============================================================================ */
 function switchTab(tabName) {
   activeTab = tabName;
@@ -1503,7 +1824,6 @@ function toggleIncludePointsInNW() {
 function toggleDemoMode() {
   state.demoMode = !state.demoMode;
   if (!state.demoMode) {
-    // Re-sync cleanly back to real today's date when exiting demo mode
     loadState();
   } else {
     saveState();
@@ -1537,9 +1857,6 @@ function resetToToday() {
   renderAll();
 }
 
-/**
- * Exact Day-Count Accrual / Credit Up to Today (Replaces flat 1/12 & 3/12 buttons — Bug #5 Fixed)
- */
 function accrueFDUpToToday(fdId) {
   const fd = state.fds.find(x => x.id === fdId);
   if (!fd || fd.status === "CLOSED") return;
@@ -1560,7 +1877,6 @@ function accrueFDUpToToday(fdId) {
   }
   fd.lastCreditedDate = target;
   if (target === fd.maturityDate) {
-    // Trigger maturity processing if target reached maturity
     fd.lastCreditedDate = addDaysISO(target, -1);
     processFDUpTo(fd, target);
   }
@@ -1591,7 +1907,7 @@ function acknowledgeRateCheck(fdId) {
 }
 
 /* ============================================================================
-   8. MODALS & CRUD FORMS
+   9. MODALS & CRUD FORMS
    ============================================================================ */
 function openModal(id) {
   document.getElementById(id).classList.add("open");
@@ -1695,16 +2011,22 @@ function deleteSavingsAccount(id) {
 }
 
 /* --- FIXED DEPOSIT CRUD --- */
-function openFDModal(editId) {
+function openFDModal(editId, highlightScan) {
   const existing = editId ? state.fds.find(f => f.id === editId) : null;
   document.getElementById("fd-modal-title").textContent = existing ? "Edit Fixed Deposit" : "Add Fixed Deposit (FD)";
   document.getElementById("fd-id").value = existing ? existing.id : "";
+
+  // Reset scan status UI
+  document.getElementById("fd-scan-status-wrap").classList.add("hidden");
+  document.getElementById("fd-scan-thumb").classList.add("hidden");
+  document.getElementById("fd-ocr-raw-details").classList.add("hidden");
+  document.getElementById("fd-paste-wrap").classList.add("hidden");
+  document.getElementById("fd-paste-text").value = "";
 
   const defaultMember = state.selectedMemberId !== "ALL" ? state.selectedMemberId : state.members[0].id;
   populateMemberSelect("fd-member", existing ? existing.memberId : defaultMember);
   populateBankSelect("fd-bank-code", existing ? existing.bankCode : "SBI");
 
-  // Escaped linked savings dropdown (Fixes XSS vulnerability in audit)
   const savSel = document.getElementById("fd-linked-sav");
   savSel.innerHTML = `<option value="">-- Select Linked Savings Account --</option>` +
     state.savings.map(s => `<option value="${esc(s.id)}">${esc(s.bankName)} — ${esc(s.name)} (${esc(getMemberName(s.memberId))})</option>`).join("");
@@ -1740,6 +2062,34 @@ function openFDModal(editId) {
   onFDPayoutOrMaturityChange();
   updateFDPreview();
   openModal("fd-modal");
+  if (highlightScan) {
+    const scanEl = document.getElementById("fd-scan-panel");
+    scanEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+
+function cloneFD(fdId) {
+  const src = state.fds.find(f => f.id === fdId);
+  if (!src) return;
+  openFDModal(null, false);
+  document.getElementById("fd-modal-title").textContent = "Clone Fixed Deposit";
+  document.getElementById("fd-member").value = src.memberId;
+  document.getElementById("fd-bank-code").value = src.bankCode;
+  onFDBankChange();
+  if (src.bankCode === "CUSTOM") document.getElementById("fd-custom-bank").value = src.bankName;
+  document.getElementById("fd-label").value = src.label + " (Copy)";
+  document.getElementById("fd-principal").value = src.principal;
+  document.getElementById("fd-rate").value = src.rate;
+  document.getElementById("fd-start").value = src.startDate;
+  document.getElementById("fd-tenure-unit").value = src.tenureUnit;
+  document.getElementById("fd-tenure-val").value = src.tenureVal;
+  document.getElementById("fd-quarter-strategy").value = src.quarterStrategy;
+  document.getElementById("fd-payout-mode").value = src.payoutMode;
+  document.getElementById("fd-maturity-inst").value = src.maturityInst;
+  document.getElementById("fd-linked-sav").value = src.linkedSavingsId || "";
+  onFDStartChange();
+  onFDPayoutOrMaturityChange();
+  updateFDPreview();
 }
 
 function onFDBankChange() {
@@ -1831,7 +2181,6 @@ function saveFixedDeposit(e) {
   const maturityDate = computeFDMatDate(startDate, tenureUnit, tenureVal);
 
   if (id) {
-    // CRITICAL FIX #4: Safe FD Edit — preserve history unless explicitly requested
     const existing = state.fds.find(f => f.id === id);
     if (existing) {
       const replayMode = document.getElementById("fd-edit-replay").value;
@@ -1851,7 +2200,6 @@ function saveFixedDeposit(e) {
       }
     }
   } else {
-    // CRITICAL FIX #3: Existing past-dated FD mode ("FROM_TODAY" vs "BACKFILL")
     const isPast = startDate < state.trackerDate;
     const pastMode = isPast ? document.getElementById("fd-past-mode").value : "BACKFILL";
 
@@ -1961,7 +2309,6 @@ function saveLoyaltyWallet(e) {
   const policyOverride = document.getElementById("loy-policy-override").value;
 
   if (id) {
-    // Log net delta only (fixes audit bug where editing logged whole balance as gain)
     const wallet = state.loyalty.find(l => l.id === id);
     if (wallet) {
       const oldPts = wallet.batches.reduce((s, b) => s + (b.expired ? 0 : b.points), 0);
@@ -2010,7 +2357,6 @@ function saveLoyaltyWallet(e) {
 
 function redeemFIFOBatches(wallet, pointsToRedeem) {
   let remaining = pointsToRedeem;
-  // Sort oldest earnedDate first (FIFO)
   wallet.batches.sort((a, b) => a.earnedDate.localeCompare(b.earnedDate));
   for (const batch of wallet.batches) {
     if (batch.expired || batch.points <= 0 || remaining <= 0) continue;
@@ -2232,7 +2578,7 @@ function wipeAllData() {
 }
 
 /* ============================================================================
-   9. RENDERING ENGINE
+   10. RENDERING ENGINE
    ============================================================================ */
 function updateStorageBanners() {
   const errEl = document.getElementById("storage-error-banner");
@@ -2269,7 +2615,6 @@ function updateStorageBanners() {
 function renderAll() {
   updateStorageBanners();
 
-  // Header & Demo Bar
   document.getElementById("header-date-label").textContent =
     `${state.demoMode ? "🧪 Simulated Date:" : "Synced Today:"} ${state.trackerDate}`;
   const demoBtn = document.getElementById("demo-toggle-btn");
@@ -2278,12 +2623,10 @@ function renderAll() {
   document.getElementById("demo-bar").classList.toggle("hidden", !state.demoMode);
   document.getElementById("demo-custom-date").value = state.trackerDate;
 
-  // Family Filter Dropdown
   const famSel = document.getElementById("family-filter");
   famSel.innerHTML = `<option value="ALL">All Family (${state.members.length})</option>` +
     state.members.map(m => `<option value="${esc(m.id)}" ${m.id === state.selectedMemberId ? "selected" : ""}>${esc(m.name)} (${esc(m.relation)})</option>`).join("");
 
-  // Filtered Assets
   const savList = filteredByMember(state.savings);
   const fdList = filteredByMember(state.fds);
   const loyList = filteredByMember(state.loyalty);
@@ -2324,7 +2667,6 @@ function renderAll() {
   document.getElementById("kpi-loyalty").textContent = formatINR(totalLoyaltyINR);
   document.getElementById("kpi-loyalty-sub").textContent = `${totalActivePoints.toLocaleString("en-IN")} active pts across ${loyList.length} program(s)`;
 
-  // Tab Counts
   document.getElementById("count-fds").textContent = fdList.length;
   document.getElementById("count-savings").textContent = savList.length;
   document.getElementById("count-loyalty").textContent = loyList.length;
@@ -2353,7 +2695,6 @@ function renderOverview(savList, activeFDs, loyList, totalSavings, totalFDVal, t
   document.getElementById("alloc-fd-pct").textContent = `${fdPct}%`;
   document.getElementById("alloc-pts-pct").textContent = `${ptsPct}%`;
 
-  // Upcoming 90-day maturities & batch expiries
   const alerts = [];
   for (const fd of activeFDs) {
     const dLeft = daysBetween(state.trackerDate, fd.maturityDate);
@@ -2396,7 +2737,6 @@ function renderOverview(savList, activeFDs, loyList, totalSavings, totalFDVal, t
     `).join("");
   }
 
-  // Family Member Breakdown Cards
   const famGrid = document.getElementById("family-breakdown-grid");
   famGrid.innerHTML = state.members.map(m => {
     const mSav = state.savings.filter(s => s.memberId === m.id).reduce((s, x) => s + x.balance, 0);
@@ -2429,8 +2769,11 @@ function renderFDs(fdList) {
   if (!fdList.length) {
     container.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">
       <h3>No Fixed Deposits Added Yet</h3>
-      <p>Add your bank or post-office FDs with automatic Calendar Quarter-End or Booking-Date Quarter compounding and linked savings payouts.</p>
-      <button class="btn btn-emerald" onclick="openFDModal()">+ Add Your First FD</button>
+      <p>Scan your laptop screen with your camera, pick a screenshot from Gallery / Files / Google Drive, or enter details manually.</p>
+      <div class="flex-wrap" style="justify-content:center;">
+        <button class="btn btn-blue" onclick="openFDModal(null, true)">📷 Scan / Pick Screenshot</button>
+        <button class="btn btn-emerald" onclick="openFDModal()">+ Add FD Manually</button>
+      </div>
     </div>`;
     return;
   }
@@ -2478,6 +2821,7 @@ function renderFDs(fdList) {
               : ""}
           </div>
           <div class="flex-wrap">
+            <button class="btn btn-sm btn-outline" onclick="cloneFD('${esc(fd.id)}')" title="Duplicate this FD">Clone</button>
             <button class="btn btn-sm btn-outline" onclick="openFDModal('${esc(fd.id)}')">Edit</button>
             <button class="btn btn-sm btn-rose-ghost" onclick="deleteFD('${esc(fd.id)}')">Delete</button>
           </div>
@@ -2612,7 +2956,7 @@ function renderLedger(ledList) {
 }
 
 /* ============================================================================
-   10. PWA MANIFEST, SERVICE WORKER & INSTALL PROMPT REGISTRATION
+   11. PWA MANIFEST, SERVICE WORKER & INSTALL PROMPT REGISTRATION
    ============================================================================ */
 function setupPWA() {
   try {
@@ -2645,7 +2989,7 @@ function setupPWA() {
 
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       const swCode = `
-        const CACHE = "nidhivault-offline-v1";
+        const CACHE = "nidhivault-offline-v2";
         self.addEventListener("install", e => {
           self.skipWaiting();
           e.waitUntil(caches.open(CACHE).then(c => c.addAll(["./"]).catch(() => {})));
@@ -2665,9 +3009,7 @@ function setupPWA() {
       const swBlob = new Blob([swCode], { type: "application/javascript" });
       navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
     }
-  } catch (e) {
-    // Graceful no-op on restricted origins
-  }
+  } catch (e) {}
 }
 
 window.addEventListener("beforeinstallprompt", e => {
