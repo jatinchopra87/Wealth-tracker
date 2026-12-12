@@ -253,6 +253,11 @@
       border: 1px solid var(--blue-border);
       border-radius: 12px; padding: 12px 14px;
     }
+    .scan-box-violet {
+      background: linear-gradient(135deg, #f5f3ff, #eff6ff);
+      border: 1px solid var(--violet-border);
+      border-radius: 12px; padding: 12px 14px;
+    }
     .scan-preview-img {
       max-height: 150px; width: auto; max-width: 100%; border-radius: 8px;
       border: 1px solid var(--border-strong); margin-top: 8px; display: block;
@@ -346,11 +351,10 @@
     <div class="flex-wrap">
       <button class="btn btn-primary" onclick="openSavingsModal()">+ Add Savings Account</button>
       <button class="btn btn-emerald" onclick="openFDModal()">+ Add Fixed Deposit (FD)</button>
-      <button class="btn btn-blue" onclick="openFDModal(null, true)">📷 Scan / Import FD</button>
       <button class="btn btn-violet" onclick="openLoyaltyModal()">+ Add Loyalty Wallet</button>
     </div>
     <div class="flex-wrap text-xs text-muted">
-      <span>Engine runs automatically on load • Local device storage only</span>
+      <span>📷 Camera / Screenshot / Drive OCR available inside Savings, FD & Loyalty forms</span>
     </div>
   </div>
 
@@ -445,7 +449,10 @@
   <section id="tab-savings" class="hidden">
     <div class="section-head">
       <h2>Savings Accounts</h2>
-      <button class="btn btn-primary" onclick="openSavingsModal()">+ Add Savings Account</button>
+      <div class="flex-wrap">
+        <button class="btn btn-blue" onclick="openSavingsModal(null, true)">📷 Scan / Import Savings</button>
+        <button class="btn btn-primary" onclick="openSavingsModal()">+ Add Savings Account</button>
+      </div>
     </div>
     <div id="savings-list" class="grid-3"></div>
   </section>
@@ -454,7 +461,10 @@
   <section id="tab-loyalty" class="hidden">
     <div class="section-head">
       <h2>Loyalty Points & Miles (Per-Batch FIFO Expiry Engine)</h2>
-      <button class="btn btn-violet" onclick="openLoyaltyModal()">+ Add Loyalty Wallet</button>
+      <div class="flex-wrap">
+        <button class="btn btn-blue" onclick="openLoyaltyModal(null, true)">📷 Scan / Import Points</button>
+        <button class="btn btn-violet" onclick="openLoyaltyModal()">+ Add Loyalty Wallet</button>
+      </div>
     </div>
     <div id="loyalty-list" class="grid-2"></div>
   </section>
@@ -484,7 +494,7 @@
 
 <!-- ==================== MODALS ==================== -->
 
-<!-- SAVINGS MODAL -->
+<!-- SAVINGS MODAL (WITH CAMERA SCAN, GALLERY/FILES/DRIVE PICKER & SMS PASTE) -->
 <div class="modal-backdrop" id="savings-modal">
   <div class="modal">
     <div class="modal-head">
@@ -493,6 +503,53 @@
     </div>
     <form class="modal-body" onsubmit="saveSavingsAccount(event)">
       <input type="hidden" id="sav-id" />
+
+      <!-- SMART SCAN & AUTO-FILL PANEL FOR SAVINGS -->
+      <div class="scan-box" id="sav-scan-panel">
+        <div class="flex-between">
+          <div>
+            <strong style="font-size:13px;color:#0f172a;">✨ Auto-Fill Savings Account Details</strong>
+            <div class="text-xs text-muted">Snap passbook/netbanking screen, pick screenshot from Gallery / Files / Drive, or paste balance SMS</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="toggleScanPaste('sav')">📋 Paste Text</button>
+        </div>
+
+        <div class="flex-wrap mt-2">
+          <label class="btn btn-sm btn-blue" style="cursor:pointer;">
+            📷 Scan with Camera
+            <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="handleSmartImageScan(event, 'sav')" />
+          </label>
+          <label class="btn btn-sm btn-emerald" style="cursor:pointer;">
+            🖼️ Gallery / Files / Drive
+            <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleSmartImageScan(event, 'sav')" />
+          </label>
+        </div>
+
+        <div id="sav-paste-wrap" class="hidden mt-2">
+          <textarea id="sav-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste bank balance SMS, statement header, or netbanking summary..."></textarea>
+          <div class="flex-between mt-1">
+            <span class="text-xs text-muted">Extracts bank, account last 4 digits, balance & rate %</span>
+            <button type="button" class="btn btn-sm btn-primary" onclick="parseAndFillSavingsText(document.getElementById('sav-paste-text').value, 'Pasted text')">Extract & Fill</button>
+          </div>
+        </div>
+
+        <div id="sav-scan-status-wrap" class="hidden mt-2">
+          <div class="flex-between text-xs">
+            <strong id="sav-scan-status-text" style="color:#1e3a8a;">Preparing image...</strong>
+            <span id="sav-scan-pct" class="mono">0%</span>
+          </div>
+          <div class="progress-bar-wrap">
+            <div class="progress-bar-fill" id="sav-scan-bar"></div>
+          </div>
+          <img id="sav-scan-thumb" class="scan-preview-img hidden" alt="Scanned savings preview" />
+          <details id="sav-ocr-raw-details" class="hidden mt-2 text-xs">
+            <summary style="cursor:pointer;font-weight:600;color:#334155;">View Recognized Text (Tap to inspect or edit)</summary>
+            <textarea id="sav-ocr-raw-text" rows="3" style="width:100%;margin-top:6px;padding:6px;border-radius:7px;border:1px solid var(--border-strong);font-size:11px;"></textarea>
+            <button type="button" class="btn btn-sm btn-outline mt-1" onclick="parseAndFillSavingsText(document.getElementById('sav-ocr-raw-text').value, 'Edited OCR text')">Re-Run Extraction on Text</button>
+          </details>
+        </div>
+      </div>
+
       <div class="form-grid">
         <div class="field">
           <label>Family Member</label>
@@ -554,31 +611,27 @@
     <form class="modal-body" onsubmit="saveFixedDeposit(event)">
       <input type="hidden" id="fd-id" />
 
-      <!-- SMART SCAN & AUTO-FILL PANEL -->
+      <!-- SMART SCAN & AUTO-FILL PANEL FOR FD -->
       <div class="scan-box" id="fd-scan-panel">
         <div class="flex-between">
           <div>
             <strong style="font-size:13px;color:#0f172a;">✨ Auto-Fill FD Details (No Typing Needed)</strong>
             <div class="text-xs text-muted">Snap your laptop screen, pick a screenshot from Gallery / Files / Google Drive, or paste SMS text</div>
           </div>
-          <button type="button" class="btn btn-sm btn-outline" onclick="togglePasteTextArea()">📋 Paste Text</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="toggleScanPaste('fd')">📋 Paste Text</button>
         </div>
 
         <div class="flex-wrap mt-2">
-          <!-- 1. Direct Rear Camera Capture -->
           <label class="btn btn-sm btn-blue" style="cursor:pointer;">
             📷 Scan with Camera
-            <input type="file" id="fd-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="handleFDImageScan(event)" />
+            <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="handleSmartImageScan(event, 'fd')" />
           </label>
-
-          <!-- 2. Universal Android/iOS System Picker (Gallery, Photos, Downloads, Files, Google Drive) -->
           <label class="btn btn-sm btn-emerald" style="cursor:pointer;">
             🖼️ Gallery / Files / Drive
-            <input type="file" id="fd-gallery-input" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleFDImageScan(event)" />
+            <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleSmartImageScan(event, 'fd')" />
           </label>
         </div>
 
-        <!-- Optional Paste SMS / Netbanking Text Drawer -->
         <div id="fd-paste-wrap" class="hidden mt-2">
           <textarea id="fd-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste FD SMS, email confirmation, or copied netbanking text here..."></textarea>
           <div class="flex-between mt-1">
@@ -587,7 +640,6 @@
           </div>
         </div>
 
-        <!-- Live OCR Progress & Thumbnail -->
         <div id="fd-scan-status-wrap" class="hidden mt-2">
           <div class="flex-between text-xs">
             <strong id="fd-scan-status-text" style="color:#1e3a8a;">Preparing image...</strong>
@@ -723,7 +775,7 @@
   </div>
 </div>
 
-<!-- LOYALTY MODAL -->
+<!-- LOYALTY MODAL (WITH CAMERA SCAN, GALLERY/FILES/DRIVE PICKER & SMS PASTE) -->
 <div class="modal-backdrop" id="loyalty-modal">
   <div class="modal">
     <div class="modal-head">
@@ -732,6 +784,52 @@
     </div>
     <form class="modal-body" onsubmit="saveLoyaltyWallet(event)">
       <input type="hidden" id="loy-id" />
+
+      <!-- SMART SCAN & AUTO-FILL PANEL FOR LOYALTY -->
+      <div class="scan-box-violet" id="loy-scan-panel">
+        <div class="flex-between">
+          <div>
+            <strong style="font-size:13px;color:#0f172a;">✨ Auto-Fill Points / Miles from Statement or App</strong>
+            <div class="text-xs text-muted">Snap card statement/app screen, pick screenshot from Gallery / Files / Drive, or paste SMS</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="toggleScanPaste('loy')">📋 Paste Text</button>
+        </div>
+
+        <div class="flex-wrap mt-2">
+          <label class="btn btn-sm btn-blue" style="cursor:pointer;">
+            📷 Scan with Camera
+            <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="handleSmartImageScan(event, 'loy')" />
+          </label>
+          <label class="btn btn-sm btn-violet" style="cursor:pointer;">
+            🖼️ Gallery / Files / Drive
+            <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleSmartImageScan(event, 'loy')" />
+          </label>
+        </div>
+
+        <div id="loy-paste-wrap" class="hidden mt-2">
+          <textarea id="loy-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste credit card statement points block, airline/hotel dashboard text, or reward SMS..."></textarea>
+          <div class="flex-between mt-1">
+            <span class="text-xs text-muted">Extracts program, tier, points/miles balance & statement date</span>
+            <button type="button" class="btn btn-sm btn-violet" onclick="parseAndFillLoyaltyText(document.getElementById('loy-paste-text').value, 'Pasted text')">Extract & Fill</button>
+          </div>
+        </div>
+
+        <div id="loy-scan-status-wrap" class="hidden mt-2">
+          <div class="flex-between text-xs">
+            <strong id="loy-scan-status-text" style="color:#4c1d95;">Preparing image...</strong>
+            <span id="loy-scan-pct" class="mono">0%</span>
+          </div>
+          <div class="progress-bar-wrap" style="background:#ede9fe;">
+            <div class="progress-bar-fill" id="loy-scan-bar" style="background:var(--violet);"></div>
+          </div>
+          <img id="loy-scan-thumb" class="scan-preview-img hidden" alt="Scanned loyalty preview" />
+          <details id="loy-ocr-raw-details" class="hidden mt-2 text-xs">
+            <summary style="cursor:pointer;font-weight:600;color:#334155;">View Recognized Text (Tap to inspect or edit)</summary>
+            <textarea id="loy-ocr-raw-text" rows="3" style="width:100%;margin-top:6px;padding:6px;border-radius:7px;border:1px solid var(--border-strong);font-size:11px;"></textarea>
+            <button type="button" class="btn btn-sm btn-outline mt-1" onclick="parseAndFillLoyaltyText(document.getElementById('loy-ocr-raw-text').value, 'Edited OCR text')">Re-Run Extraction on Text</button>
+          </details>
+        </div>
+      </div>
 
       <div class="form-grid">
         <div class="field">
@@ -978,31 +1076,31 @@ const BANK_DIRECTORY = [
    ============================================================================ */
 const LOYALTY_PROGRAMS = [
   // Bank Credit Card Rewards
-  { code: "HDFC_RP", name: "HDFC Bank Reward Points (Infinia/DCB/Regalia)", category: "Bank Rewards", policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 12, defaultVal: 0.50, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.hdfcbank.com/personal/pay/cards/credit-cards", ruleSummary: "Infinia/DCB points expire 3 years (36M) from statement accumulation; Regalia/Millennia 2–3 years. ALSO lapses if card has zero transactions for 365 days." },
-  { code: "AXIS_EDGE", name: "Axis Bank EDGE Rewards / EDGE Miles", category: "Bank Rewards", policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 12, defaultVal: 0.40, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.axisbank.com/edge-rewards", ruleSummary: "EDGE Rewards & Atlas Miles expire 36 months from earning batch (or if no card activity for 365 days). Top Elite (Burgundy Private / Reserve) points do not expire." },
-  { code: "SBI_RP", name: "SBI Card Reward Points", category: "Bank Rewards", policy: "ROLLING_BATCH", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.25, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.sbicard.com/en/personal/benefits/rewards.page", ruleSummary: "Standard SBI Card points expire 24 months from accrual batch; Top Elite (AURUM) points never expire." },
-  { code: "ICICI_RP", name: "ICICI Bank Reward Points", category: "Bank Rewards", policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.25, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.icicibank.com/personal-banking/cards/credit-card", ruleSummary: "ICICI Reward Points expire 3 years from accrual batch; Emeralde Private Metal points have no expiry." },
-  { code: "AMEX_MR", name: "American Express Membership Rewards (India)", category: "Bank Rewards", policy: "NEVER", validityMonths: 0, inactivityResetMonths: 0, defaultVal: 0.50, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.americanexpress.com/in/rewards/membership-rewards/", ruleSummary: "Membership Rewards points never expire as long as your Amex card account remains open and in good standing." },
-  { code: "IDFC_RP", name: "IDFC FIRST Bank Reward Points", category: "Bank Rewards", policy: "NEVER", validityMonths: 0, inactivityResetMonths: 0, defaultVal: 0.25, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.idfcfirstbank.com/credit-card/rewards", ruleSummary: "IDFC FIRST Bank credit card reward points never expire." },
+  { code: "HDFC_RP", name: "HDFC Bank Reward Points (Infinia/DCB/Regalia)", category: "Bank Rewards", keywords: ["hdfc", "infinia", "diners club", "regalia", "millennia"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 12, defaultVal: 0.50, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.hdfcbank.com/personal/pay/cards/credit-cards", ruleSummary: "Infinia/DCB points expire 3 years (36M) from statement accumulation; Regalia/Millennia 2–3 years. ALSO lapses if card has zero transactions for 365 days." },
+  { code: "AXIS_EDGE", name: "Axis Bank EDGE Rewards / EDGE Miles", category: "Bank Rewards", keywords: ["axis", "edge reward", "edge mile", "atlas", "magnus", "burgundy"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 12, defaultVal: 0.40, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.axisbank.com/edge-rewards", ruleSummary: "EDGE Rewards & Atlas Miles expire 36 months from earning batch (or if no card activity for 365 days). Top Elite (Burgundy Private / Reserve) points do not expire." },
+  { code: "SBI_RP", name: "SBI Card Reward Points", category: "Bank Rewards", keywords: ["sbi card", "sbicard", "aurum"], policy: "ROLLING_BATCH", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.25, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.sbicard.com/en/personal/benefits/rewards.page", ruleSummary: "Standard SBI Card points expire 24 months from accrual batch; Top Elite (AURUM) points never expire." },
+  { code: "ICICI_RP", name: "ICICI Bank Reward Points", category: "Bank Rewards", keywords: ["icici", "emeralde", "sapphiro", "rubyx"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.25, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.icicibank.com/personal-banking/cards/credit-card", ruleSummary: "ICICI Reward Points expire 3 years from accrual batch; Emeralde Private Metal points have no expiry." },
+  { code: "AMEX_MR", name: "American Express Membership Rewards (India)", category: "Bank Rewards", keywords: ["amex", "american express", "membership reward"], policy: "NEVER", validityMonths: 0, inactivityResetMonths: 0, defaultVal: 0.50, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.americanexpress.com/in/rewards/membership-rewards/", ruleSummary: "Membership Rewards points never expire as long as your Amex card account remains open and in good standing." },
+  { code: "IDFC_RP", name: "IDFC FIRST Bank Reward Points", category: "Bank Rewards", keywords: ["idfc"], policy: "NEVER", validityMonths: 0, inactivityResetMonths: 0, defaultVal: 0.25, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.idfcfirstbank.com/credit-card/rewards", ruleSummary: "IDFC FIRST Bank credit card reward points never expire." },
 
   // Airlines
-  { code: "AI_MAHARAJA", name: "Air India Maharaja Club", category: "Airline Miles", policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.65, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.airindia.com/in/en/maharaja-club.html", ruleSummary: "Maharaja Points remain valid for 24 months from last qualifying flight/partner earn or redemption activity; Top Elite (Maharaja / Platinum) never expire." },
-  { code: "SQ_KRISFLYER", name: "Singapore Airlines KrisFlyer", category: "Airline Miles", policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.90, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.singaporeair.com/en_UK/sg/ppsclub-krisflyer/krisflyer/", ruleSummary: "Hard rolling expiry: each monthly batch of KrisFlyer miles expires at the end of the 36th month regardless of subsequent activity." },
-  { code: "EK_SKYWARDS", name: "Emirates Skywards", category: "Airline Miles", policy: "EMIRATES_BIRTHMONTH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.85, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.emirates.com/in/english/skywards/", ruleSummary: "Each batch expires at the end of your birth month after 3 full calendar years (up to ~47 months for Jan earners with Dec birthdays). Top Elite Platinum miles do not expire." },
-  { code: "BA_AVIOS", name: "British Airways / Qatar Privilege Club Avios", category: "Airline Miles", policy: "ACTIVITY_RESET", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.95, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.britishairways.com/content/the-british-airways-club", ruleSummary: "Avios stay valid indefinitely provided you earn, spend, transfer, or combine at least 1 Avios every 36 months." },
-  { code: "INDIGO_BLUCHIP", name: "IndiGo BluChip", category: "Airline Miles", policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.50, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.goindigo.in/loyalty.html", ruleSummary: "IndiGo BluChips remain active as long as you fly or transact with a BluChip partner at least once within 24 months." },
-  { code: "UNITED_DELTA", name: "United MileagePlus / Delta SkyMiles", category: "Airline Miles", policy: "NEVER", validityMonths: 0, inactivityResetMonths: 0, defaultVal: 0.90, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.united.com/en/us/fly/mileageplus.html", ruleSummary: "Miles never expire for all members." },
+  { code: "AI_MAHARAJA", name: "Air India Maharaja Club", category: "Airline Miles", keywords: ["air india", "maharaja", "flying returns"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.65, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.airindia.com/in/en/maharaja-club.html", ruleSummary: "Maharaja Points remain valid for 24 months from last qualifying flight/partner earn or redemption activity; Top Elite (Maharaja / Platinum) never expire." },
+  { code: "SQ_KRISFLYER", name: "Singapore Airlines KrisFlyer", category: "Airline Miles", keywords: ["krisflyer", "singapore airlines"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.90, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.singaporeair.com/en_UK/sg/ppsclub-krisflyer/krisflyer/", ruleSummary: "Hard rolling expiry: each monthly batch of KrisFlyer miles expires at the end of the 36th month regardless of subsequent activity." },
+  { code: "EK_SKYWARDS", name: "Emirates Skywards", category: "Airline Miles", keywords: ["emirates", "skywards"], policy: "EMIRATES_BIRTHMONTH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.85, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.emirates.com/in/english/skywards/", ruleSummary: "Each batch expires at the end of your birth month after 3 full calendar years (up to ~47 months for Jan earners with Dec birthdays). Top Elite Platinum miles do not expire." },
+  { code: "BA_AVIOS", name: "British Airways / Qatar Privilege Club Avios", category: "Airline Miles", keywords: ["avios", "british airways", "qatar", "privilege club"], policy: "ACTIVITY_RESET", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.95, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.britishairways.com/content/the-british-airways-club", ruleSummary: "Avios stay valid indefinitely provided you earn, spend, transfer, or combine at least 1 Avios every 36 months." },
+  { code: "INDIGO_BLUCHIP", name: "IndiGo BluChip", category: "Airline Miles", keywords: ["indigo", "bluchip"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.50, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.goindigo.in/loyalty.html", ruleSummary: "IndiGo BluChips remain active as long as you fly or transact with a BluChip partner at least once within 24 months." },
+  { code: "UNITED_DELTA", name: "United MileagePlus / Delta SkyMiles", category: "Airline Miles", keywords: ["united", "mileageplus", "delta", "skymiles"], policy: "NEVER", validityMonths: 0, inactivityResetMonths: 0, defaultVal: 0.90, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.united.com/en/us/fly/mileageplus.html", ruleSummary: "Miles never expire for all members." },
 
   // Hotels
-  { code: "MARRIOTT", name: "Marriott Bonvoy", category: "Hotel Points", policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.65, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.marriott.com/loyalty/terms/default.mi", ruleSummary: "Points expire only after 24 consecutive months of zero qualifying earn or redemption activity (points transfers/gifts do not reset the clock)." },
-  { code: "ACCOR_ALL", name: "Accor Live Limitless (ALL)", category: "Hotel Points", policy: "ACTIVITY_RESET", validityMonths: 12, inactivityResetMonths: 0, defaultVal: 1.85, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://all.accor.com/loyalty-program/reasonstojointheprogram/index.en.shtml", ruleSummary: "ALL Reward points expire 12 months (365 days) after your last eligible stay or partner points credit." },
-  { code: "HILTON", name: "Hilton Honors", category: "Hotel Points", policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.40, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.hilton.com/en/hilton-honors/terms/", ruleSummary: "Points remain active as long as you earn or redeem points at least once every 24 months." },
-  { code: "HYATT", name: "World of Hyatt", category: "Hotel Points", policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 1.35, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://world.hyatt.com/content/gp/en/program-overview.html", ruleSummary: "Points forfeit after 24 consecutive months of account inactivity." },
-  { code: "IHG", name: "IHG One Rewards", category: "Hotel Points", policy: "ACTIVITY_RESET", validityMonths: 12, inactivityResetMonths: 0, defaultVal: 0.45, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.ihg.com/onerewards/content/us/en/tier-benefits", ruleSummary: "Club members require qualifying activity every 12 months; Mid-Elite & Top Elite (Silver/Gold/Platinum/Diamond) points never expire." },
-  { code: "CLUB_ITC", name: "Club ITC Green Points", category: "Hotel Points", policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 1.00, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.itchotels.com/in/en/clubitc", ruleSummary: "Green Points expire 3 years from accrual batch for Base/Silver/Gold tiers; Top Elite (Club ITC Platinum) points do not expire." },
+  { code: "MARRIOTT", name: "Marriott Bonvoy", category: "Hotel Points", keywords: ["marriott", "bonvoy"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.65, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.marriott.com/loyalty/terms/default.mi", ruleSummary: "Points expire only after 24 consecutive months of zero qualifying earn or redemption activity (points transfers/gifts do not reset the clock)." },
+  { code: "ACCOR_ALL", name: "Accor Live Limitless (ALL)", category: "Hotel Points", keywords: ["accor", "live limitless"], policy: "ACTIVITY_RESET", validityMonths: 12, inactivityResetMonths: 0, defaultVal: 1.85, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://all.accor.com/loyalty-program/reasonstojointheprogram/index.en.shtml", ruleSummary: "ALL Reward points expire 12 months (365 days) after your last eligible stay or partner points credit." },
+  { code: "HILTON", name: "Hilton Honors", category: "Hotel Points", keywords: ["hilton"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.40, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.hilton.com/en/hilton-honors/terms/", ruleSummary: "Points remain active as long as you earn or redeem points at least once every 24 months." },
+  { code: "HYATT", name: "World of Hyatt", category: "Hotel Points", keywords: ["hyatt"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 1.35, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://world.hyatt.com/content/gp/en/program-overview.html", ruleSummary: "Points forfeit after 24 consecutive months of account inactivity." },
+  { code: "IHG", name: "IHG One Rewards", category: "Hotel Points", keywords: ["ihg", "one rewards"], policy: "ACTIVITY_RESET", validityMonths: 12, inactivityResetMonths: 0, defaultVal: 0.45, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.ihg.com/onerewards/content/us/en/tier-benefits", ruleSummary: "Club members require qualifying activity every 12 months; Mid-Elite & Top Elite (Silver/Gold/Platinum/Diamond) points never expire." },
+  { code: "CLUB_ITC", name: "Club ITC Green Points", category: "Hotel Points", keywords: ["club itc", "green points", "itc hotel"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 1.00, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.itchotels.com/in/en/clubitc", ruleSummary: "Green Points expire 3 years from accrual batch for Base/Silver/Gold tiers; Top Elite (Club ITC Platinum) points do not expire." },
 
   // Custom
-  { code: "CUSTOM_LOY", name: "Other / Custom Loyalty Program", category: "Custom", policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.50, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "", ruleSummary: "Custom loyalty program — configure tier, point value, and expiry rule below." }
+  { code: "CUSTOM_LOY", name: "Other / Custom Loyalty Program", category: "Custom", keywords: [], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.50, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "", ruleSummary: "Custom loyalty program — configure tier, point value, and expiry rule below." }
 ];
 
 /* ============================================================================
@@ -1111,20 +1209,29 @@ function nextFDPayoutBoundary(fd, cursorISO) {
 }
 
 /* ============================================================================
-   4. CAMERA SCAN, GALLERY / FILES / DRIVE IMAGE OCR & SMART FD TEXT PARSER
+   4. SHARED CAMERA SCAN, GALLERY / FILES / DRIVE OCR & SMART PARSERS
+      (SUPPORTS FD, SAVINGS ACCOUNT & LOYALTY WALLET FORMS)
    ============================================================================ */
 let tesseractLoaderPromise = null;
 
-function togglePasteTextArea() {
-  document.getElementById("fd-paste-wrap").classList.toggle("hidden");
+function toggleScanPaste(prefix) {
+  document.getElementById(`${prefix}-paste-wrap`).classList.toggle("hidden");
 }
 
-function setScanProgress(text, pct) {
-  const wrap = document.getElementById("fd-scan-status-wrap");
+function resetScanUI(prefix) {
+  document.getElementById(`${prefix}-scan-status-wrap`).classList.add("hidden");
+  document.getElementById(`${prefix}-scan-thumb`).classList.add("hidden");
+  document.getElementById(`${prefix}-ocr-raw-details`).classList.add("hidden");
+  document.getElementById(`${prefix}-paste-wrap`).classList.add("hidden");
+  document.getElementById(`${prefix}-paste-text`).value = "";
+}
+
+function setScanProgress(prefix, text, pct) {
+  const wrap = document.getElementById(`${prefix}-scan-status-wrap`);
   wrap.classList.remove("hidden");
-  document.getElementById("fd-scan-status-text").textContent = text;
-  document.getElementById("fd-scan-pct").textContent = Math.round(pct) + "%";
-  document.getElementById("fd-scan-bar").style.width = Math.min(100, Math.max(0, pct)) + "%";
+  document.getElementById(`${prefix}-scan-status-text`).textContent = text;
+  document.getElementById(`${prefix}-scan-pct`).textContent = Math.round(pct) + "%";
+  document.getElementById(`${prefix}-scan-bar`).style.width = Math.min(100, Math.max(0, pct)) + "%";
 }
 
 function loadTesseractLibrary() {
@@ -1144,10 +1251,7 @@ function loadTesseractLibrary() {
   return tesseractLoaderPromise;
 }
 
-/**
- * Downscales and boosts contrast/grayscale of camera photos of laptop screens for sharper OCR
- */
-function preprocessImageForOCR(file) {
+function preprocessImageForOCR(file, prefix) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Unable to read selected image file."));
@@ -1155,7 +1259,7 @@ function preprocessImageForOCR(file) {
       const img = new Image();
       img.onerror = () => reject(new Error("Invalid image format."));
       img.onload = () => {
-        const thumbEl = document.getElementById("fd-scan-thumb");
+        const thumbEl = document.getElementById(`${prefix}-scan-thumb`);
         thumbEl.src = reader.result;
         thumbEl.classList.remove("hidden");
 
@@ -1173,7 +1277,6 @@ function preprocessImageForOCR(file) {
         const ctx = canvas.getContext("2d");
         ctx.drawImage(img, 0, 0, w, h);
 
-        // Gentle grayscale + contrast boost to combat laptop screen glare
         try {
           const imgData = ctx.getImageData(0, 0, w, h);
           const d = imgData.data;
@@ -1185,9 +1288,7 @@ function preprocessImageForOCR(file) {
             d[i] = d[i + 1] = d[i + 2] = adj;
           }
           ctx.putImageData(imgData, 0, 0);
-        } catch (e) {
-          // Fallback to unadjusted canvas if pixel manipulation is restricted
-        }
+        } catch (e) {}
         resolve(canvas);
       };
       img.src = reader.result;
@@ -1196,38 +1297,41 @@ function preprocessImageForOCR(file) {
   });
 }
 
-async function handleFDImageScan(event) {
+async function handleSmartImageScan(event, prefix) {
   const file = event.target.files?.[0];
   event.target.value = "";
   if (!file) return;
 
   try {
-    setScanProgress("Enhancing image contrast...", 12);
-    const processedCanvas = await preprocessImageForOCR(file);
+    setScanProgress(prefix, "Enhancing image contrast...", 12);
+    const processedCanvas = await preprocessImageForOCR(file, prefix);
 
-    setScanProgress("Loading on-device OCR reader...", 25);
+    setScanProgress(prefix, "Loading on-device OCR reader...", 25);
     const Tesseract = await loadTesseractLibrary();
 
     const result = await Tesseract.recognize(processedCanvas, "eng", {
       logger: m => {
         if (m.status === "recognizing text" && typeof m.progress === "number") {
-          setScanProgress("Reading FD numbers & dates...", 30 + m.progress * 65);
+          setScanProgress(prefix, "Reading text & numbers...", 30 + m.progress * 65);
         }
       }
     });
 
     const rawText = (result?.data?.text || "").trim();
-    document.getElementById("fd-ocr-raw-details").classList.remove("hidden");
-    document.getElementById("fd-ocr-raw-text").value = rawText;
+    document.getElementById(`${prefix}-ocr-raw-details`).classList.remove("hidden");
+    document.getElementById(`${prefix}-ocr-raw-text`).value = rawText;
 
     if (!rawText) {
-      setScanProgress("No readable text detected — try moving closer or reducing screen glare.", 100);
+      setScanProgress(prefix, "No readable text detected — try moving closer or reducing screen glare.", 100);
       return;
     }
 
-    parseAndFillFDText(rawText, file.name || "Scanned image");
+    const label = file.name || "Scanned image";
+    if (prefix === "fd") parseAndFillFDText(rawText, label);
+    else if (prefix === "sav") parseAndFillSavingsText(rawText, label);
+    else if (prefix === "loy") parseAndFillLoyaltyText(rawText, label);
   } catch (err) {
-    setScanProgress("Scan note: " + err.message, 100);
+    setScanProgress(prefix, "Scan note: " + err.message, 100);
   }
 }
 
@@ -1241,12 +1345,10 @@ const MONTH_MAP = {
 function normalizeExtractedDate(raw) {
   if (!raw) return null;
   const clean = raw.trim();
-  // YYYY-MM-DD or YYYY/MM/DD
-  let m = clean.match(/(20\d{2})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+  let m = clean.match(/\b(20\d{2})[-\/.](\d{1,2})[-\/.](\d{1,2})\b/);
   if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
 
-  // DD-MM-YYYY or DD/MM/YYYY
-  m = clean.match(/(\d{1,2})[-\/.](\d{1,2})[-\/.](20\d{2}|\d{2})/);
+  m = clean.match(/\b(\d{1,2})[-\/.](\d{1,2})[-\/.](20\d{2}|\d{2})\b/);
   if (m) {
     const year = m[3].length === 2 ? "20" + m[3] : m[3];
     const day = Number(m[1]);
@@ -1256,8 +1358,7 @@ function normalizeExtractedDate(raw) {
     }
   }
 
-  // DD-MMM-YYYY or DD MMM YYYY (e.g., 15-Aug-2026 or 15 Aug 2026)
-  m = clean.match(/(\d{1,2})[-\s\/]+([A-Za-z]{3,9})[-\s\/,]+(20\d{2}|\d{2})/);
+  m = clean.match(/\b(\d{1,2})[-\s\/]+([A-Za-z]{3,9})[-\s\/,]+(20\d{2}|\d{2})\b/);
   if (m) {
     const mon = MONTH_MAP[m[2].toLowerCase()];
     if (mon) {
@@ -1268,12 +1369,88 @@ function normalizeExtractedDate(raw) {
   return null;
 }
 
-function parseAndFillFDText(text, sourceLabel) {
+function extractDatesFromText(text) {
+  const tokens = [
+    ...text.matchAll(/\b(?:\d{1,2}[-\/\.](?:\d{1,2}|[A-Za-z]{3,9})[-\/\.](?:20\d{2}|\d{2})|20\d{2}[-\/\.]\d{1,2}[-\/\.]\d{1,2})\b/g)
+  ].map(m => normalizeExtractedDate(m[0])).filter(Boolean);
+  return [...new Set(tokens)].sort();
+}
+
+function extractCurrencyAmounts(text, minVal) {
+  const labeled = [...text.matchAll(/(?:₹|rs\.?|inr|bal(?:ance)?|avail(?:able)?|principal|amount|deposit)\s*[:\-]?\s*([0-9,]{1,14}(?:\.\d{1,2})?)/gi)]
+    .map(m => Number(m[1].replace(/,/g, "")))
+    .filter(n => !isNaN(n) && n >= minVal && n <= 1000000000);
+
+  const commaNums = [...text.matchAll(/\b\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?\b/g)]
+    .map(m => Number(m[0].replace(/,/g, "")))
+    .filter(n => !isNaN(n) && n >= minVal);
+
+  return [...new Set([...labeled, ...commaNums])];
+}
+
+/* --- 4A. SAVINGS ACCOUNT TEXT / OCR EXTRACTOR --- */
+function parseAndFillSavingsText(text, sourceLabel) {
   if (!text || !text.trim()) return;
   const lower = text.toLowerCase();
   const detected = [];
 
   // 1. Detect Bank
+  for (const bank of BANK_DIRECTORY) {
+    if (bank.code === "CUSTOM") continue;
+    if (bank.keywords.some(kw => lower.includes(kw))) {
+      document.getElementById("sav-bank-code").value = bank.code;
+      onSavingsBankChange();
+      detected.push(`Bank: ${bank.name}`);
+      break;
+    }
+  }
+
+  // 2. Detect Account Last 4 Digits / Number
+  const acctMatch = text.match(/(?:a\/c|acct|account|savings|sb)\s*(?:no\.?|number|#|:|-)?\s*[X*•]*(\d{3,6})\b/i);
+  if (acctMatch && acctMatch[1]) {
+    const last4 = acctMatch[1].slice(-4);
+    document.getElementById("sav-name").value = `Savings ••${last4}`;
+    detected.push(`A/c ••${last4}`);
+  } else if (!document.getElementById("sav-name").value.trim()) {
+    document.getElementById("sav-name").value = "Scanned Savings A/c";
+  }
+
+  // 3. Detect Current Balance (prefer labeled Avl Bal / Balance first)
+  const balMatch = text.match(/(?:avl\.?\s*bal(?:ance)?|available\s*balance|closing\s*balance|clear\s*bal(?:ance)?|balance)\s*(?:is|:|-|\s)*(?:₹|rs\.?|inr)?\s*([0-9,]{1,14}(?:\.\d{1,2})?)/i);
+  if (balMatch && balMatch[1]) {
+    const bal = Number(balMatch[1].replace(/,/g, ""));
+    if (!isNaN(bal) && bal >= 0) {
+      document.getElementById("sav-balance").value = bal;
+      detected.push(`Balance: ${formatINR(bal)}`);
+    }
+  } else {
+    const amounts = extractCurrencyAmounts(text, 100);
+    if (amounts.length > 0) {
+      document.getElementById("sav-balance").value = amounts[0];
+      detected.push(`Balance: ${formatINR(amounts[0])}`);
+    }
+  }
+
+  // 4. Detect Savings Interest Rate (% p.a.)
+  const rateMatches = [...text.matchAll(/(\d{1,2}(?:\.\d{1,2})?)\s*%/g)].map(m => Number(m[1]));
+  const validSavRate = rateMatches.find(r => r >= 2.0 && r <= 9.5);
+  if (validSavRate) {
+    document.getElementById("sav-rate").value = validSavRate.toFixed(2);
+    detected.push(`Rate: ${validSavRate}%`);
+  }
+
+  const summary = detected.length
+    ? `Auto-filled (${detected.join(" • ")}) — please verify below before saving.`
+    : `Text read from ${sourceLabel}, but standard savings fields weren't matched. Check 'View Recognized Text' or enter manually.`;
+  setScanProgress("sav", summary, 100);
+}
+
+/* --- 4B. FIXED DEPOSIT TEXT / OCR EXTRACTOR --- */
+function parseAndFillFDText(text, sourceLabel) {
+  if (!text || !text.trim()) return;
+  const lower = text.toLowerCase();
+  const detected = [];
+
   for (const bank of BANK_DIRECTORY) {
     if (bank.code === "CUSTOM") continue;
     if (bank.keywords.some(kw => lower.includes(kw))) {
@@ -1284,7 +1461,6 @@ function parseAndFillFDText(text, sourceLabel) {
     }
   }
 
-  // 2. Detect FD / Receipt / Account Number
   const receiptMatch = text.match(/(?:fd|deposit|receipt|a\/c|acct|account|ref|no\.?)\s*(?:no\.?|number|#|:|-)?\s*([A-Z0-9*X]{4,18})/i);
   if (receiptMatch && receiptMatch[1] && /\d/.test(receiptMatch[1])) {
     const cleanId = receiptMatch[1].replace(/^[*X]+/i, "••");
@@ -1294,7 +1470,6 @@ function parseAndFillFDText(text, sourceLabel) {
     document.getElementById("fd-label").value = "Scanned FD";
   }
 
-  // 3. Detect Interest Rate (% p.a.)
   const rateMatches = [...text.matchAll(/(\d{1,2}\.\d{1,2})\s*%/g)].map(m => Number(m[1]));
   const validRate = rateMatches.find(r => r >= 2.5 && r <= 15.5);
   if (validRate) {
@@ -1302,17 +1477,7 @@ function parseAndFillFDText(text, sourceLabel) {
     detected.push(`Rate: ${validRate}%`);
   }
 
-  // 4. Detect Principal & Optional Maturity Amount
-  const currencyMatches = [...text.matchAll(/(?:₹|rs\.?|inr|principal|amount|deposit)\s*[:\-]?\s*([0-9,]{3,14}(?:\.\d{1,2})?)/gi)]
-    .map(m => Number(m[1].replace(/,/g, "")))
-    .filter(n => !isNaN(n) && n >= 1000 && n <= 1000000000);
-
-  // Also check standalone Indian comma-formatted numbers (e.g. 5,00,000 or 250,000)
-  const commaNums = [...text.matchAll(/\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?/g)]
-    .map(m => Number(m[0].replace(/,/g, "")))
-    .filter(n => !isNaN(n) && n >= 1000);
-
-  const allAmounts = [...new Set([...currencyMatches, ...commaNums])].sort((a, b) => a - b);
+  const allAmounts = extractCurrencyAmounts(text, 1000).sort((a, b) => a - b);
   if (allAmounts.length >= 1) {
     const principal = allAmounts[0];
     document.getElementById("fd-principal").value = principal;
@@ -1323,20 +1488,14 @@ function parseAndFillFDText(text, sourceLabel) {
     }
   }
 
-  // 5. Detect Dates (Booking Date & Maturity Date)
-  const rawDateTokens = [
-    ...text.matchAll(/(?:\d{1,2}[-\/\.](?:\d{1,2}|[A-Za-z]{3,9})[-\/\.](?:20\d{2}|\d{2})|20\d{2}[-\/\.]\d{1,2}[-\/\.]\d{1,2})/g)
-  ].map(m => normalizeExtractedDate(m[0])).filter(Boolean);
-
-  const uniqueDates = [...new Set(rawDateTokens)].sort();
+  const uniqueDates = extractDatesFromText(text);
   if (uniqueDates.length >= 1) {
     document.getElementById("fd-start").value = uniqueDates[0];
     onFDStartChange();
     detected.push(`Start: ${uniqueDates[0]}`);
   }
 
-  // 6. Detect Tenure (Explicit Months/Days/Years OR computed from Start -> Maturity Date)
-  const tenureMatch = text.match(/(\d{1,4})\s*(months?|mos?|days?|years?|yrs?)/i);
+  const tenureMatch = text.match(/\b(\d{1,4})\s*(months?|mos?|days?|years?|yrs?)\b/i);
   if (tenureMatch) {
     const val = Number(tenureMatch[1]);
     const unitRaw = tenureMatch[2].toLowerCase();
@@ -1362,7 +1521,6 @@ function parseAndFillFDText(text, sourceLabel) {
     }
   }
 
-  // 7. Detect Payout Mode (Cumulative vs Quarterly/Monthly Payout)
   if (/non[-\s]?cumulative|quarterly\s*payout|monthly\s*payout|interest\s*payout/i.test(text)) {
     document.getElementById("fd-payout-mode").value = "CREDIT_SAVINGS";
     onFDPayoutOrMaturityChange();
@@ -1375,7 +1533,77 @@ function parseAndFillFDText(text, sourceLabel) {
   const summary = detected.length
     ? `Auto-filled (${detected.join(" • ")}) — please verify below before saving.`
     : `Text read from ${sourceLabel}, but standard FD labels weren't matched. Check 'View Recognized Text' or fill fields manually.`;
-  setScanProgress(summary, 100);
+  setScanProgress("fd", summary, 100);
+}
+
+/* --- 4C. LOYALTY WALLET TEXT / OCR EXTRACTOR --- */
+function parseAndFillLoyaltyText(text, sourceLabel) {
+  if (!text || !text.trim()) return;
+  const lower = text.toLowerCase();
+  const detected = [];
+
+  // 1. Detect Loyalty Program
+  for (const prog of LOYALTY_PROGRAMS) {
+    if (prog.code === "CUSTOM_LOY") continue;
+    if (prog.keywords.some(kw => lower.includes(kw))) {
+      document.getElementById("loy-program-code").value = prog.code;
+      onLoyaltyProgramChange(false);
+      detected.push(`Program: ${prog.name}`);
+      break;
+    }
+  }
+
+  // 2. Detect Card / Membership Tier
+  if (/\b(infinia|burgundy\s*private|reserve|aurum|emeralde\s*private|platinum|diamond|maharaja\s*club\s*platinum|ambassador|titanium)\b/i.test(text)) {
+    document.getElementById("loy-tier").value = "TOP_ELITE";
+    onLoyaltyProgramChange(true);
+    detected.push("Tier: Top Elite");
+  } else if (/\b(gold|silver|diners\s*club\s*black|dcb|regalia\s*gold|atlas|sapphiro)\b/i.test(text)) {
+    document.getElementById("loy-tier").value = "MID_ELITE";
+    onLoyaltyProgramChange(true);
+    detected.push("Tier: Mid Elite");
+  }
+
+  // 3. Detect Points / Miles Balance
+  let ptsFound = null;
+  const ptsPatterns = [
+    /(?:closing\s*balance|available\s*points|total\s*points|reward\s*points|edge\s*miles|edge\s*rewards|skywards\s*miles|avios|bluchips?|green\s*points|points\s*balance|miles\s*balance)\s*(?:is|:|-|\s)*([0-9,]{1,12})/i,
+    /\b([0-9,]{2,12})\s*(?:reward\s*points|edge\s*miles|edge\s*rewards|maharaja\s*points|krisflyer\s*miles|skywards\s*miles|avios|bluchips?|bonvoy\s*points|green\s*points|pts|points|miles)\b/i
+  ];
+  for (const rx of ptsPatterns) {
+    const m = text.match(rx);
+    if (m && m[1]) {
+      const val = Math.round(Number(m[1].replace(/,/g, "")));
+      if (!isNaN(val) && val > 0 && val <= 100000000) {
+        ptsFound = val;
+        break;
+      }
+    }
+  }
+  if (!ptsFound) {
+    const nums = [...text.matchAll(/\b\d{1,3}(?:,\d{2,3})+\b/g)]
+      .map(m => Math.round(Number(m[0].replace(/,/g, ""))))
+      .filter(n => !isNaN(n) && n >= 50 && n <= 50000000);
+    if (nums.length > 0) ptsFound = nums[0];
+  }
+  if (ptsFound) {
+    document.getElementById("loy-points").value = ptsFound;
+    detected.push(`Balance: ${ptsFound.toLocaleString("en-IN")} pts`);
+  }
+
+  // 4. Detect Statement / Activity Date (pick latest date not in the future)
+  const uniqueDates = extractDatesFromText(text);
+  const pastOrTodayDates = uniqueDates.filter(d => d <= state.trackerDate);
+  if (pastOrTodayDates.length > 0) {
+    const latestActivity = pastOrTodayDates[pastOrTodayDates.length - 1];
+    document.getElementById("loy-activity-date").value = latestActivity;
+    detected.push(`Activity Date: ${latestActivity}`);
+  }
+
+  const summary = detected.length
+    ? `Auto-filled (${detected.join(" • ")}) — please verify below before saving.`
+    : `Text read from ${sourceLabel}, but standard points labels weren't matched. Check 'View Recognized Text' or enter manually.`;
+  setScanProgress("loy", summary, 100);
 }
 
 /* ============================================================================
@@ -1939,10 +2167,12 @@ function populateBankSelect(selectId, selectedCode) {
 }
 
 /* --- SAVINGS CRUD --- */
-function openSavingsModal(editId) {
+function openSavingsModal(editId, highlightScan) {
   const existing = editId ? state.savings.find(s => s.id === editId) : null;
   document.getElementById("savings-modal-title").textContent = existing ? "Edit Savings Account" : "Add Savings Account";
   document.getElementById("sav-id").value = existing ? existing.id : "";
+  resetScanUI("sav");
+
   const defaultMember = state.selectedMemberId !== "ALL" ? state.selectedMemberId : state.members[0].id;
   populateMemberSelect("sav-member", existing ? existing.memberId : defaultMember);
   populateBankSelect("sav-bank-code", existing ? existing.bankCode : "HDFC");
@@ -1954,6 +2184,9 @@ function openSavingsModal(editId) {
   onSavingsBankChange();
   if (existing) document.getElementById("sav-freq").value = existing.freq;
   openModal("savings-modal");
+  if (highlightScan) {
+    document.getElementById("sav-scan-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 }
 
 function onSavingsBankChange() {
@@ -2015,13 +2248,7 @@ function openFDModal(editId, highlightScan) {
   const existing = editId ? state.fds.find(f => f.id === editId) : null;
   document.getElementById("fd-modal-title").textContent = existing ? "Edit Fixed Deposit" : "Add Fixed Deposit (FD)";
   document.getElementById("fd-id").value = existing ? existing.id : "";
-
-  // Reset scan status UI
-  document.getElementById("fd-scan-status-wrap").classList.add("hidden");
-  document.getElementById("fd-scan-thumb").classList.add("hidden");
-  document.getElementById("fd-ocr-raw-details").classList.add("hidden");
-  document.getElementById("fd-paste-wrap").classList.add("hidden");
-  document.getElementById("fd-paste-text").value = "";
+  resetScanUI("fd");
 
   const defaultMember = state.selectedMemberId !== "ALL" ? state.selectedMemberId : state.members[0].id;
   populateMemberSelect("fd-member", existing ? existing.memberId : defaultMember);
@@ -2063,8 +2290,7 @@ function openFDModal(editId, highlightScan) {
   updateFDPreview();
   openModal("fd-modal");
   if (highlightScan) {
-    const scanEl = document.getElementById("fd-scan-panel");
-    scanEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    document.getElementById("fd-scan-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 }
 
@@ -2250,10 +2476,11 @@ function populateLoyaltyPrograms(selectedCode) {
   ).join("");
 }
 
-function openLoyaltyModal(editId) {
+function openLoyaltyModal(editId, highlightScan) {
   const existing = editId ? state.loyalty.find(l => l.id === editId) : null;
   document.getElementById("loyalty-modal-title").textContent = existing ? "Edit Loyalty Wallet" : "Add Loyalty Points / Miles Wallet";
   document.getElementById("loy-id").value = existing ? existing.id : "";
+  resetScanUI("loy");
 
   const defaultMember = state.selectedMemberId !== "ALL" ? state.selectedMemberId : state.members[0].id;
   populateMemberSelect("loy-member", existing ? existing.memberId : defaultMember);
@@ -2277,6 +2504,9 @@ function openLoyaltyModal(editId) {
   document.getElementById("loy-activity-date").value = existing ? (existing.lastActivityDate || state.trackerDate) : state.trackerDate;
 
   openModal("loyalty-modal");
+  if (highlightScan) {
+    document.getElementById("loy-scan-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 }
 
 function onLoyaltyProgramChange(preserveVal) {
@@ -2836,8 +3066,11 @@ function renderSavings(savList) {
   if (!savList.length) {
     container.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">
       <h3>No Savings Accounts Added Yet</h3>
-      <p>Add your savings accounts to automatically earn monthly or calendar-quarterly interest and receive FD interest payouts.</p>
-      <button class="btn btn-primary" onclick="openSavingsModal()">+ Add Your First Savings Account</button>
+      <p>Scan a bank balance screenshot/passbook or add your savings accounts manually to track monthly or calendar-quarterly interest.</p>
+      <div class="flex-wrap" style="justify-content:center;">
+        <button class="btn btn-blue" onclick="openSavingsModal(null, true)">📷 Scan / Pick Screenshot</button>
+        <button class="btn btn-primary" onclick="openSavingsModal()">+ Add Savings Manually</button>
+      </div>
     </div>`;
     return;
   }
@@ -2879,8 +3112,11 @@ function renderLoyalty(loyList) {
   if (!loyList.length) {
     container.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">
       <h3>No Loyalty Points or Miles Tracked Yet</h3>
-      <p>Track bank credit card points, airline miles, and hotel loyalty wallets with per-batch FIFO expiry dates and activity-reset automation.</p>
-      <button class="btn btn-violet" onclick="openLoyaltyModal()">+ Add Loyalty Wallet</button>
+      <p>Scan your credit card statement or airline/hotel app screenshot, or enter your points balance manually.</p>
+      <div class="flex-wrap" style="justify-content:center;">
+        <button class="btn btn-blue" onclick="openLoyaltyModal(null, true)">📷 Scan / Pick Screenshot</button>
+        <button class="btn btn-violet" onclick="openLoyaltyModal()">+ Add Loyalty Wallet</button>
+      </div>
     </div>`;
     return;
   }
@@ -2989,7 +3225,7 @@ function setupPWA() {
 
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       const swCode = `
-        const CACHE = "nidhivault-offline-v2";
+        const CACHE = "nidhivault-offline-v3";
         self.addEventListener("install", e => {
           self.skipWaiting();
           e.waitUntil(caches.open(CACHE).then(c => c.addAll(["./"]).catch(() => {})));
