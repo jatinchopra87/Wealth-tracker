@@ -504,7 +504,6 @@
     <form class="modal-body" onsubmit="saveSavingsAccount(event)">
       <input type="hidden" id="sav-id" />
 
-      <!-- SMART SCAN & AUTO-FILL PANEL FOR SAVINGS -->
       <div class="scan-box" id="sav-scan-panel">
         <div class="flex-between">
           <div>
@@ -611,7 +610,6 @@
     <form class="modal-body" onsubmit="saveFixedDeposit(event)">
       <input type="hidden" id="fd-id" />
 
-      <!-- SMART SCAN & AUTO-FILL PANEL FOR FD -->
       <div class="scan-box" id="fd-scan-panel">
         <div class="flex-between">
           <div>
@@ -775,7 +773,7 @@
   </div>
 </div>
 
-<!-- LOYALTY MODAL (WITH CAMERA SCAN, GALLERY/FILES/DRIVE PICKER & SMS PASTE) -->
+<!-- LOYALTY MODAL (WITH PROGRAM-SPECIFIC OFFICIAL TIERS & CAMERA/GALLERY/DRIVE SCAN) -->
 <div class="modal-backdrop" id="loyalty-modal">
   <div class="modal">
     <div class="modal-head">
@@ -785,7 +783,6 @@
     <form class="modal-body" onsubmit="saveLoyaltyWallet(event)">
       <input type="hidden" id="loy-id" />
 
-      <!-- SMART SCAN & AUTO-FILL PANEL FOR LOYALTY -->
       <div class="scan-box-violet" id="loy-scan-panel">
         <div class="flex-between">
           <div>
@@ -809,7 +806,7 @@
         <div id="loy-paste-wrap" class="hidden mt-2">
           <textarea id="loy-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste credit card statement points block, airline/hotel dashboard text, or reward SMS..."></textarea>
           <div class="flex-between mt-1">
-            <span class="text-xs text-muted">Extracts program, tier, points/miles balance & statement date</span>
+            <span class="text-xs text-muted">Extracts program, official tier, points/miles balance & date</span>
             <button type="button" class="btn btn-sm btn-violet" onclick="parseAndFillLoyaltyText(document.getElementById('loy-paste-text').value, 'Pasted text')">Extract & Fill</button>
           </div>
         </div>
@@ -838,7 +835,7 @@
         </div>
         <div class="field">
           <label>Loyalty Program (2026 Rules)</label>
-          <select id="loy-program-code" onchange="onLoyaltyProgramChange()" required></select>
+          <select id="loy-program-code" onchange="onLoyaltyProgramChange(false)" required></select>
         </div>
       </div>
 
@@ -849,12 +846,8 @@
 
       <div class="form-grid">
         <div class="field">
-          <label>Card / Membership Tier</label>
-          <select id="loy-tier" onchange="onLoyaltyProgramChange()">
-            <option value="STANDARD">Standard / Base Tier</option>
-            <option value="MID_ELITE">Mid-Tier / Gold / Silver Elite</option>
-            <option value="TOP_ELITE">Top Elite (Reserve / Platinum / Diamond / Infinia)</option>
-          </select>
+          <label id="loy-tier-label">Official Tier / Card Variant</label>
+          <select id="loy-tier" onchange="onLoyaltyTierChange()"></select>
         </div>
         <div class="field">
           <label>Value per Point (₹)</label>
@@ -881,8 +874,8 @@
         <div class="field">
           <label>Expiry Policy Override</label>
           <select id="loy-policy-override">
-            <option value="PROGRAM_DEFAULT">Use Verified Program Rule</option>
-            <option value="NEVER">Never Expires (Tier / Lifetime Waiver)</option>
+            <option value="PROGRAM_DEFAULT">Use Verified Program + Tier Rule</option>
+            <option value="NEVER">Never Expires (Manual Override)</option>
             <option value="ACTIVITY_RESET">Activity-Reset Window</option>
             <option value="ROLLING_BATCH">Hard Rolling Per-Batch</option>
           </select>
@@ -1072,36 +1065,405 @@ const BANK_DIRECTORY = [
 ];
 
 /* ============================================================================
-   2. VERIFIED 2026 LOYALTY PROGRAMS CATALOG (PER-BATCH & TIER-AWARE)
+   2. VERIFIED 2026 LOYALTY PROGRAMS WITH OFFICIAL PROGRAM TIER NAMES
+   Each tier specifies: id, label (real official tier name), neverExpires,
+   validityMonths (override if tier changes validity), defaultVal (₹/pt), keywords
    ============================================================================ */
 const LOYALTY_PROGRAMS = [
-  // Bank Credit Card Rewards
-  { code: "HDFC_RP", name: "HDFC Bank Reward Points (Infinia/DCB/Regalia)", category: "Bank Rewards", keywords: ["hdfc", "infinia", "diners club", "regalia", "millennia"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 12, defaultVal: 0.50, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.hdfcbank.com/personal/pay/cards/credit-cards", ruleSummary: "Infinia/DCB points expire 3 years (36M) from statement accumulation; Regalia/Millennia 2–3 years. ALSO lapses if card has zero transactions for 365 days." },
-  { code: "AXIS_EDGE", name: "Axis Bank EDGE Rewards / EDGE Miles", category: "Bank Rewards", keywords: ["axis", "edge reward", "edge mile", "atlas", "magnus", "burgundy"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 12, defaultVal: 0.40, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.axisbank.com/edge-rewards", ruleSummary: "EDGE Rewards & Atlas Miles expire 36 months from earning batch (or if no card activity for 365 days). Top Elite (Burgundy Private / Reserve) points do not expire." },
-  { code: "SBI_RP", name: "SBI Card Reward Points", category: "Bank Rewards", keywords: ["sbi card", "sbicard", "aurum"], policy: "ROLLING_BATCH", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.25, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.sbicard.com/en/personal/benefits/rewards.page", ruleSummary: "Standard SBI Card points expire 24 months from accrual batch; Top Elite (AURUM) points never expire." },
-  { code: "ICICI_RP", name: "ICICI Bank Reward Points", category: "Bank Rewards", keywords: ["icici", "emeralde", "sapphiro", "rubyx"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.25, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.icicibank.com/personal-banking/cards/credit-card", ruleSummary: "ICICI Reward Points expire 3 years from accrual batch; Emeralde Private Metal points have no expiry." },
-  { code: "AMEX_MR", name: "American Express Membership Rewards (India)", category: "Bank Rewards", keywords: ["amex", "american express", "membership reward"], policy: "NEVER", validityMonths: 0, inactivityResetMonths: 0, defaultVal: 0.50, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.americanexpress.com/in/rewards/membership-rewards/", ruleSummary: "Membership Rewards points never expire as long as your Amex card account remains open and in good standing." },
-  { code: "IDFC_RP", name: "IDFC FIRST Bank Reward Points", category: "Bank Rewards", keywords: ["idfc"], policy: "NEVER", validityMonths: 0, inactivityResetMonths: 0, defaultVal: 0.25, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.idfcfirstbank.com/credit-card/rewards", ruleSummary: "IDFC FIRST Bank credit card reward points never expire." },
+  // Bank Credit Card Rewards (Card Variant Tiers)
+  {
+    code: "HDFC_RP",
+    name: "HDFC Bank Credit Card Reward Points",
+    category: "Bank Rewards",
+    tierFieldLabel: "HDFC Credit Card Tier",
+    keywords: ["hdfc", "infinia", "diners club", "regalia", "millennia", "freedom"],
+    policy: "ROLLING_BATCH",
+    validityMonths: 36,
+    inactivityResetMonths: 12,
+    defaultVal: 0.50,
+    tiers: [
+      { id: "INFINIA", label: "Infinia / Infinia Metal", neverExpires: false, validityMonths: 36, defaultVal: 1.00, keywords: ["infinia"] },
+      { id: "DCB_METAL", label: "Diners Club Black / DCB Metal", neverExpires: false, validityMonths: 36, defaultVal: 1.00, keywords: ["diners club black", "dcb"] },
+      { id: "REGALIA_GOLD", label: "Regalia Gold / Regalia / Privilege", neverExpires: false, validityMonths: 24, defaultVal: 0.50, keywords: ["regalia", "privilege"] },
+      { id: "MILLENNIA_BASE", label: "Millennia / MoneyBack+ / Freedom (CashPoints)", neverExpires: false, validityMonths: 24, defaultVal: 0.25, keywords: ["millennia", "moneyback", "freedom"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.hdfcbank.com/personal/pay/cards/credit-cards",
+    ruleSummary: "Infinia & Diners Club Black points expire 3 years (36M) from accumulation; Regalia/Millennia expire in 2 years (24M). All HDFC card points also lapse if the card has zero transactions for 365 days."
+  },
+  {
+    code: "AXIS_EDGE",
+    name: "Axis Bank EDGE Rewards / EDGE Miles",
+    category: "Bank Rewards",
+    tierFieldLabel: "Axis Card / Banking Tier",
+    keywords: ["axis", "edge reward", "edge mile", "atlas", "magnus", "burgundy", "reserve", "olympus"],
+    policy: "ROLLING_BATCH",
+    validityMonths: 36,
+    inactivityResetMonths: 12,
+    defaultVal: 0.40,
+    tiers: [
+      { id: "BURGUNDY_RESERVE", label: "Burgundy Private / Reserve / Olympus (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 0.80, keywords: ["burgundy", "reserve", "olympus"] },
+      { id: "MAGNUS_ATLAS", label: "Magnus / Atlas (EDGE Miles)", neverExpires: false, validityMonths: 36, defaultVal: 0.80, keywords: ["magnus", "atlas"] },
+      { id: "SELECT_PRIVILEGE", label: "Select / Privilege / Vistara / Horizon", neverExpires: false, validityMonths: 36, defaultVal: 0.40, keywords: ["select", "privilege", "horizon"] },
+      { id: "MYZONE_NEO", label: "My Zone / Neo / Rewards / Ace", neverExpires: false, validityMonths: 36, defaultVal: 0.20, keywords: ["my zone", "neo", "rewards"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.axisbank.com/edge-rewards",
+    ruleSummary: "EDGE Rewards & Atlas Miles expire 36 months from earning batch (or after 365 days of card inactivity). Burgundy Private, Reserve & Olympus points never expire."
+  },
+  {
+    code: "SBI_RP",
+    name: "SBI Card Reward Points",
+    category: "Bank Rewards",
+    tierFieldLabel: "SBI Card Variant",
+    keywords: ["sbi card", "sbicard", "aurum", "elite", "prime", "simplyclick", "simplysave"],
+    policy: "ROLLING_BATCH",
+    validityMonths: 24,
+    inactivityResetMonths: 0,
+    defaultVal: 0.25,
+    tiers: [
+      { id: "AURUM", label: "AURUM (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 0.50, keywords: ["aurum"] },
+      { id: "ELITE_PRIME", label: "SBI Card ELITE / PRIME / Doctor's", neverExpires: false, validityMonths: 24, defaultVal: 0.25, keywords: ["elite", "prime"] },
+      { id: "SIMPLY_BASE", label: "SimplyCLICK / SimplySAVE / BPCL / Base", neverExpires: false, validityMonths: 24, defaultVal: 0.25, keywords: ["simplyclick", "simplysave", "bpcl"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.sbicard.com/en/personal/benefits/rewards.page",
+    ruleSummary: "Standard SBI Card points expire 24 months from accrual batch; AURUM Reward Points never expire."
+  },
+  {
+    code: "ICICI_RP",
+    name: "ICICI Bank Reward Points",
+    category: "Bank Rewards",
+    tierFieldLabel: "ICICI Card Variant",
+    keywords: ["icici", "emeralde", "sapphiro", "rubyx", "coral"],
+    policy: "ROLLING_BATCH",
+    validityMonths: 36,
+    inactivityResetMonths: 0,
+    defaultVal: 0.25,
+    tiers: [
+      { id: "EMERALDE_PRIVATE", label: "Emeralde Private Metal (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 1.00, keywords: ["emeralde private", "private metal"] },
+      { id: "EMERALDE_SAPPHIRO", label: "Emeralde / Times Black / Sapphiro", neverExpires: false, validityMonths: 36, defaultVal: 0.25, keywords: ["emeralde", "sapphiro", "times black"] },
+      { id: "RUBYX_CORAL", label: "Rubyx / Coral / Platinum", neverExpires: false, validityMonths: 36, defaultVal: 0.25, keywords: ["rubyx", "coral", "platinum"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.icicibank.com/personal-banking/cards/credit-card",
+    ruleSummary: "ICICI Reward Points expire 3 years (36M) from accrual batch; Emeralde Private Metal points have no expiry."
+  },
+  {
+    code: "AMEX_MR",
+    name: "American Express Membership Rewards (India)",
+    category: "Bank Rewards",
+    tierFieldLabel: "Amex Card Tier",
+    keywords: ["amex", "american express", "membership reward", "centurion", "platinum travel", "mrcc"],
+    policy: "NEVER",
+    validityMonths: 0,
+    inactivityResetMonths: 0,
+    defaultVal: 0.50,
+    tiers: [
+      { id: "CENTURION_PLAT", label: "Centurion / Platinum Charge", neverExpires: true, validityMonths: 0, defaultVal: 0.70, keywords: ["centurion", "platinum charge"] },
+      { id: "PLAT_TRAVEL_GOLD", label: "Platinum Travel / Gold Charge", neverExpires: true, validityMonths: 0, defaultVal: 0.55, keywords: ["platinum travel", "gold"] },
+      { id: "MRCC_SMART", label: "Membership Rewards (MRCC) / SmartEarn", neverExpires: true, validityMonths: 0, defaultVal: 0.50, keywords: ["mrcc", "smartearn"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.americanexpress.com/in/rewards/membership-rewards/",
+    ruleSummary: "Membership Rewards points never expire as long as your Amex card account remains open and in good standing."
+  },
+  {
+    code: "IDFC_RP",
+    name: "IDFC FIRST Bank Reward Points",
+    category: "Bank Rewards",
+    tierFieldLabel: "IDFC FIRST Card Tier",
+    keywords: ["idfc", "mayura", "ashva", "wealth", "select"],
+    policy: "NEVER",
+    validityMonths: 0,
+    inactivityResetMonths: 0,
+    defaultVal: 0.25,
+    tiers: [
+      { id: "PRIVATE_MAYURA", label: "FIRST Private / Mayura / Ashva", neverExpires: true, validityMonths: 0, defaultVal: 0.50, keywords: ["private", "mayura", "ashva"] },
+      { id: "WEALTH_SELECT", label: "FIRST Wealth / Select / Classic / Millennia", neverExpires: true, validityMonths: 0, defaultVal: 0.25, keywords: ["wealth", "select", "classic"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.idfcfirstbank.com/credit-card/rewards",
+    ruleSummary: "IDFC FIRST Bank credit card reward points never expire across all tiers."
+  },
 
-  // Airlines
-  { code: "AI_MAHARAJA", name: "Air India Maharaja Club", category: "Airline Miles", keywords: ["air india", "maharaja", "flying returns"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.65, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.airindia.com/in/en/maharaja-club.html", ruleSummary: "Maharaja Points remain valid for 24 months from last qualifying flight/partner earn or redemption activity; Top Elite (Maharaja / Platinum) never expire." },
-  { code: "SQ_KRISFLYER", name: "Singapore Airlines KrisFlyer", category: "Airline Miles", keywords: ["krisflyer", "singapore airlines"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.90, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.singaporeair.com/en_UK/sg/ppsclub-krisflyer/krisflyer/", ruleSummary: "Hard rolling expiry: each monthly batch of KrisFlyer miles expires at the end of the 36th month regardless of subsequent activity." },
-  { code: "EK_SKYWARDS", name: "Emirates Skywards", category: "Airline Miles", keywords: ["emirates", "skywards"], policy: "EMIRATES_BIRTHMONTH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.85, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.emirates.com/in/english/skywards/", ruleSummary: "Each batch expires at the end of your birth month after 3 full calendar years (up to ~47 months for Jan earners with Dec birthdays). Top Elite Platinum miles do not expire." },
-  { code: "BA_AVIOS", name: "British Airways / Qatar Privilege Club Avios", category: "Airline Miles", keywords: ["avios", "british airways", "qatar", "privilege club"], policy: "ACTIVITY_RESET", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 0.95, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.britishairways.com/content/the-british-airways-club", ruleSummary: "Avios stay valid indefinitely provided you earn, spend, transfer, or combine at least 1 Avios every 36 months." },
-  { code: "INDIGO_BLUCHIP", name: "IndiGo BluChip", category: "Airline Miles", keywords: ["indigo", "bluchip"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.50, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.goindigo.in/loyalty.html", ruleSummary: "IndiGo BluChips remain active as long as you fly or transact with a BluChip partner at least once within 24 months." },
-  { code: "UNITED_DELTA", name: "United MileagePlus / Delta SkyMiles", category: "Airline Miles", keywords: ["united", "mileageplus", "delta", "skymiles"], policy: "NEVER", validityMonths: 0, inactivityResetMonths: 0, defaultVal: 0.90, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.united.com/en/us/fly/mileageplus.html", ruleSummary: "Miles never expire for all members." },
+  // Airlines (Official 2026 Airline Status Tiers)
+  {
+    code: "AI_MAHARAJA",
+    name: "Air India Maharaja Club",
+    category: "Airline Miles",
+    tierFieldLabel: "Maharaja Club Tier",
+    keywords: ["air india", "maharaja", "flying returns"],
+    policy: "ACTIVITY_RESET",
+    validityMonths: 24,
+    inactivityResetMonths: 0,
+    defaultVal: 0.65,
+    tiers: [
+      { id: "RED", label: "Red (Base)", neverExpires: false, validityMonths: 24, defaultVal: 0.65, keywords: ["red"] },
+      { id: "SILVER", label: "Silver (Star Alliance Silver)", neverExpires: false, validityMonths: 24, defaultVal: 0.65, keywords: ["silver"] },
+      { id: "GOLD", label: "Gold (Star Alliance Gold)", neverExpires: false, validityMonths: 24, defaultVal: 0.70, keywords: ["gold"] },
+      { id: "PLATINUM", label: "Platinum (Star Alliance Gold)", neverExpires: false, validityMonths: 24, defaultVal: 0.75, keywords: ["platinum"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.airindia.com/in/en/maharaja-club/about/tiers-benefits.html",
+    ruleSummary: "Official tiers: Red, Silver, Gold, Platinum. Maharaja Points remain valid for 24 months from your last qualifying Air India / Air India Express / Star Alliance flight or partner activity."
+  },
+  {
+    code: "SQ_KRISFLYER",
+    name: "Singapore Airlines KrisFlyer / PPS Club",
+    category: "Airline Miles",
+    tierFieldLabel: "KrisFlyer / PPS Tier",
+    keywords: ["krisflyer", "singapore airlines", "pps club", "solitaire"],
+    policy: "ROLLING_BATCH",
+    validityMonths: 36,
+    inactivityResetMonths: 0,
+    defaultVal: 0.90,
+    tiers: [
+      { id: "KRISFLYER", label: "KrisFlyer (Base)", neverExpires: false, validityMonths: 36, defaultVal: 0.90, keywords: ["krisflyer"] },
+      { id: "ELITE_SILVER", label: "KrisFlyer Elite Silver", neverExpires: false, validityMonths: 36, defaultVal: 0.90, keywords: ["elite silver"] },
+      { id: "ELITE_GOLD", label: "KrisFlyer Elite Gold", neverExpires: false, validityMonths: 36, defaultVal: 0.95, keywords: ["elite gold"] },
+      { id: "PPS_CLUB", label: "PPS Club (No Miles Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 1.00, keywords: ["pps club"] },
+      { id: "SOLITAIRE_PPS", label: "Solitaire PPS Club (No Miles Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 1.05, keywords: ["solitaire"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.singaporeair.com/en_UK/sg/ppsclub-krisflyer/krisflyer/krisflyer-privileges/",
+    ruleSummary: "Official tiers: KrisFlyer, KrisFlyer Elite Silver, KrisFlyer Elite Gold (36-month hard rolling expiry per batch), PPS Club & Solitaire PPS Club (miles never expire while PPS status is active)."
+  },
+  {
+    code: "EK_SKYWARDS",
+    name: "Emirates Skywards",
+    category: "Airline Miles",
+    tierFieldLabel: "Emirates Skywards Tier",
+    keywords: ["emirates", "skywards"],
+    policy: "EMIRATES_BIRTHMONTH",
+    validityMonths: 36,
+    inactivityResetMonths: 0,
+    defaultVal: 0.85,
+    tiers: [
+      { id: "BLUE", label: "Blue (Base)", neverExpires: false, validityMonths: 36, defaultVal: 0.85, keywords: ["blue"] },
+      { id: "SILVER", label: "Silver", neverExpires: false, validityMonths: 36, defaultVal: 0.85, keywords: ["silver"] },
+      { id: "GOLD", label: "Gold", neverExpires: false, validityMonths: 36, defaultVal: 0.90, keywords: ["gold"] },
+      { id: "PLATINUM", label: "Platinum (No Miles Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 0.95, keywords: ["platinum"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.emirates.com/in/english/skywards/membership-tiers/",
+    ruleSummary: "Official tiers: Blue, Silver, Gold, Platinum. For Blue/Silver/Gold, each batch expires at the end of your birth month after 3 full calendar years; Platinum miles never expire."
+  },
+  {
+    code: "BA_AVIOS",
+    name: "The British Airways Club / Qatar Privilege Club (Avios)",
+    category: "Airline Miles",
+    tierFieldLabel: "BA Club / Privilege Club Tier",
+    keywords: ["avios", "british airways", "qatar", "privilege club", "bronze", "burgundy"],
+    policy: "ACTIVITY_RESET",
+    validityMonths: 36,
+    inactivityResetMonths: 0,
+    defaultVal: 0.95,
+    tiers: [
+      { id: "BLUE_BURGUNDY", label: "Blue (BA) / Burgundy (Qatar)", neverExpires: false, validityMonths: 36, defaultVal: 0.95, keywords: ["blue", "burgundy"] },
+      { id: "BRONZE_SILVER_QR", label: "Bronze (BA) / Silver (Qatar)", neverExpires: false, validityMonths: 36, defaultVal: 0.95, keywords: ["bronze"] },
+      { id: "SILVER_GOLD_QR", label: "Silver (BA) / Gold (Qatar)", neverExpires: false, validityMonths: 36, defaultVal: 1.00, keywords: ["silver", "gold"] },
+      { id: "GOLD_GGL_PLAT", label: "Gold / Gold Guest List (BA) / Platinum (Qatar)", neverExpires: false, validityMonths: 36, defaultVal: 1.05, keywords: ["guest list", "platinum"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.britishairways.com/content/en/in/the-british-airways-club/about-tier-points",
+    ruleSummary: "Official tiers: Blue, Bronze, Silver, Gold, Gold Guest List (BA Club) / Burgundy, Silver, Gold, Platinum (Qatar). Avios remain valid indefinitely as long as you earn, spend, transfer, or combine at least 1 Avios every 36 months."
+  },
+  {
+    code: "INDIGO_BLUCHIP",
+    name: "IndiGo BluChip",
+    category: "Airline Miles",
+    tierFieldLabel: "IndiGo BluChip Tier",
+    keywords: ["indigo", "bluchip", "blu 3", "blu 2", "blu 1", "blu3", "blu2", "blu1"],
+    policy: "ACTIVITY_RESET",
+    validityMonths: 24,
+    inactivityResetMonths: 0,
+    defaultVal: 0.50,
+    tiers: [
+      { id: "BLU_3", label: "Blu 3 (Base)", neverExpires: false, validityMonths: 24, defaultVal: 0.50, keywords: ["blu 3", "blu3"] },
+      { id: "BLU_2", label: "Blu 2", neverExpires: false, validityMonths: 24, defaultVal: 0.50, keywords: ["blu 2", "blu2"] },
+      { id: "BLU_1", label: "Blu 1 (Top Tier)", neverExpires: false, validityMonths: 24, defaultVal: 0.55, keywords: ["blu 1", "blu1"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.goindigo.in/loyalty/tier-benefits.html",
+    ruleSummary: "Official tiers: Blu 3, Blu 2, Blu 1. IndiGo BluChips have lifetime validity as long as you stay active (at least one flight or partner transaction within 24 months)."
+  },
+  {
+    code: "UNITED_DELTA",
+    name: "United MileagePlus / Delta SkyMiles",
+    category: "Airline Miles",
+    tierFieldLabel: "Premier / Medallion Tier",
+    keywords: ["united", "mileageplus", "delta", "skymiles", "premier", "medallion"],
+    policy: "NEVER",
+    validityMonths: 0,
+    inactivityResetMonths: 0,
+    defaultVal: 0.90,
+    tiers: [
+      { id: "MEMBER", label: "General Member (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 0.90, keywords: ["member"] },
+      { id: "SILVER_GOLD", label: "Premier Silver / Gold (or Medallion Silver / Gold)", neverExpires: true, validityMonths: 0, defaultVal: 0.90, keywords: ["silver", "gold"] },
+      { id: "PLAT_1K_DIAMOND", label: "Premier Platinum / 1K (or Platinum / Diamond Medallion)", neverExpires: true, validityMonths: 0, defaultVal: 0.95, keywords: ["platinum", "1k", "diamond"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.united.com/en/us/fly/mileageplus.html",
+    ruleSummary: "Miles never expire across all membership tiers."
+  },
 
-  // Hotels
-  { code: "MARRIOTT", name: "Marriott Bonvoy", category: "Hotel Points", keywords: ["marriott", "bonvoy"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.65, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.marriott.com/loyalty/terms/default.mi", ruleSummary: "Points expire only after 24 consecutive months of zero qualifying earn or redemption activity (points transfers/gifts do not reset the clock)." },
-  { code: "ACCOR_ALL", name: "Accor Live Limitless (ALL)", category: "Hotel Points", keywords: ["accor", "live limitless"], policy: "ACTIVITY_RESET", validityMonths: 12, inactivityResetMonths: 0, defaultVal: 1.85, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://all.accor.com/loyalty-program/reasonstojointheprogram/index.en.shtml", ruleSummary: "ALL Reward points expire 12 months (365 days) after your last eligible stay or partner points credit." },
-  { code: "HILTON", name: "Hilton Honors", category: "Hotel Points", keywords: ["hilton"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.40, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://www.hilton.com/en/hilton-honors/terms/", ruleSummary: "Points remain active as long as you earn or redeem points at least once every 24 months." },
-  { code: "HYATT", name: "World of Hyatt", category: "Hotel Points", keywords: ["hyatt"], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 1.35, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "https://world.hyatt.com/content/gp/en/program-overview.html", ruleSummary: "Points forfeit after 24 consecutive months of account inactivity." },
-  { code: "IHG", name: "IHG One Rewards", category: "Hotel Points", keywords: ["ihg", "one rewards"], policy: "ACTIVITY_RESET", validityMonths: 12, inactivityResetMonths: 0, defaultVal: 0.45, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.ihg.com/onerewards/content/us/en/tier-benefits", ruleSummary: "Club members require qualifying activity every 12 months; Mid-Elite & Top Elite (Silver/Gold/Platinum/Diamond) points never expire." },
-  { code: "CLUB_ITC", name: "Club ITC Green Points", category: "Hotel Points", keywords: ["club itc", "green points", "itc hotel"], policy: "ROLLING_BATCH", validityMonths: 36, inactivityResetMonths: 0, defaultVal: 1.00, eliteWaiver: true, verifiedDate: "2026-12", sourceUrl: "https://www.itchotels.com/in/en/clubitc", ruleSummary: "Green Points expire 3 years from accrual batch for Base/Silver/Gold tiers; Top Elite (Club ITC Platinum) points do not expire." },
+  // Hotels (Official 2026 Hotel Status Tiers)
+  {
+    code: "MARRIOTT",
+    name: "Marriott Bonvoy",
+    category: "Hotel Points",
+    tierFieldLabel: "Marriott Bonvoy Elite Tier",
+    keywords: ["marriott", "bonvoy", "titanium", "ambassador"],
+    policy: "ACTIVITY_RESET",
+    validityMonths: 24,
+    inactivityResetMonths: 0,
+    defaultVal: 0.65,
+    tiers: [
+      { id: "MEMBER", label: "Member (Base)", neverExpires: false, validityMonths: 24, defaultVal: 0.65, keywords: ["member"] },
+      { id: "SILVER_ELITE", label: "Silver Elite", neverExpires: false, validityMonths: 24, defaultVal: 0.65, keywords: ["silver"] },
+      { id: "GOLD_ELITE", label: "Gold Elite", neverExpires: false, validityMonths: 24, defaultVal: 0.65, keywords: ["gold"] },
+      { id: "PLATINUM_ELITE", label: "Platinum Elite", neverExpires: false, validityMonths: 24, defaultVal: 0.70, keywords: ["platinum"] },
+      { id: "TITANIUM_ELITE", label: "Titanium Elite", neverExpires: false, validityMonths: 24, defaultVal: 0.70, keywords: ["titanium"] },
+      { id: "AMBASSADOR_ELITE", label: "Ambassador Elite", neverExpires: false, validityMonths: 24, defaultVal: 0.75, keywords: ["ambassador"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.marriott.com/loyalty/member-benefits.mi",
+    ruleSummary: "Official tiers: Member, Silver Elite, Gold Elite, Platinum Elite, Titanium Elite, Ambassador Elite. Points expire after 24 consecutive months without qualifying earn or redemption activity."
+  },
+  {
+    code: "ACCOR_ALL",
+    name: "Accor Live Limitless (ALL)",
+    category: "Hotel Points",
+    tierFieldLabel: "ALL Accor Status Tier",
+    keywords: ["accor", "live limitless"],
+    policy: "ACTIVITY_RESET",
+    validityMonths: 12,
+    inactivityResetMonths: 0,
+    defaultVal: 1.85,
+    tiers: [
+      { id: "CLASSIC", label: "Classic (Base)", neverExpires: false, validityMonths: 12, defaultVal: 1.85, keywords: ["classic"] },
+      { id: "SILVER", label: "Silver", neverExpires: false, validityMonths: 12, defaultVal: 1.85, keywords: ["silver"] },
+      { id: "GOLD", label: "Gold", neverExpires: false, validityMonths: 12, defaultVal: 1.85, keywords: ["gold"] },
+      { id: "PLATINUM", label: "Platinum", neverExpires: false, validityMonths: 12, defaultVal: 1.90, keywords: ["platinum"] },
+      { id: "DIAMOND", label: "Diamond", neverExpires: false, validityMonths: 12, defaultVal: 1.90, keywords: ["diamond"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://all.accor.com/loyalty-program/cards-status-benefits-details/index.en.shtml",
+    ruleSummary: "Official tiers: Classic, Silver, Gold, Platinum, Diamond. ALL Reward points expire 12 months (365 days) after your last eligible stay or partner points credit."
+  },
+  {
+    code: "HILTON",
+    name: "Hilton Honors",
+    category: "Hotel Points",
+    tierFieldLabel: "Hilton Honors Tier",
+    keywords: ["hilton", "diamond reserve"],
+    policy: "ACTIVITY_RESET",
+    validityMonths: 24,
+    inactivityResetMonths: 0,
+    defaultVal: 0.40,
+    tiers: [
+      { id: "MEMBER", label: "Member (Base)", neverExpires: false, validityMonths: 24, defaultVal: 0.40, keywords: ["member"] },
+      { id: "SILVER", label: "Silver", neverExpires: false, validityMonths: 24, defaultVal: 0.40, keywords: ["silver"] },
+      { id: "GOLD", label: "Gold", neverExpires: false, validityMonths: 24, defaultVal: 0.40, keywords: ["gold"] },
+      { id: "DIAMOND", label: "Diamond", neverExpires: false, validityMonths: 24, defaultVal: 0.45, keywords: ["diamond"] },
+      { id: "DIAMOND_RESERVE", label: "Diamond Reserve (2026 Top Tier)", neverExpires: false, validityMonths: 24, defaultVal: 0.45, keywords: ["diamond reserve"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.hilton.com/en/hilton-honors/member-benefits/",
+    ruleSummary: "Official 2026 tiers: Member, Silver, Gold, Diamond, Diamond Reserve. Points remain active as long as you earn or redeem points at least once every 24 months."
+  },
+  {
+    code: "HYATT",
+    name: "World of Hyatt",
+    category: "Hotel Points",
+    tierFieldLabel: "World of Hyatt Tier",
+    keywords: ["hyatt", "discoverist", "explorist", "globalist"],
+    policy: "ACTIVITY_RESET",
+    validityMonths: 24,
+    inactivityResetMonths: 0,
+    defaultVal: 1.35,
+    tiers: [
+      { id: "MEMBER", label: "Member (Base)", neverExpires: false, validityMonths: 24, defaultVal: 1.35, keywords: ["member"] },
+      { id: "DISCOVERIST", label: "Discoverist", neverExpires: false, validityMonths: 24, defaultVal: 1.35, keywords: ["discoverist"] },
+      { id: "EXPLORIST", label: "Explorist", neverExpires: false, validityMonths: 24, defaultVal: 1.40, keywords: ["explorist"] },
+      { id: "GLOBALIST", label: "Globalist (Top Tier)", neverExpires: false, validityMonths: 24, defaultVal: 1.50, keywords: ["globalist"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://world.hyatt.com/content/gp/en/tiers-and-benefits.html",
+    ruleSummary: "Official tiers: Member, Discoverist, Explorist, Globalist. Points forfeit after 24 consecutive months of account inactivity."
+  },
+  {
+    code: "IHG",
+    name: "IHG One Rewards",
+    category: "Hotel Points",
+    tierFieldLabel: "IHG One Rewards Tier",
+    keywords: ["ihg", "one rewards"],
+    policy: "ACTIVITY_RESET",
+    validityMonths: 12,
+    inactivityResetMonths: 0,
+    defaultVal: 0.45,
+    tiers: [
+      { id: "CLUB", label: "Club (Base — 12M Activity Rule)", neverExpires: false, validityMonths: 12, defaultVal: 0.45, keywords: ["club"] },
+      { id: "SILVER_ELITE", label: "Silver Elite (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 0.45, keywords: ["silver"] },
+      { id: "GOLD_ELITE", label: "Gold Elite (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 0.45, keywords: ["gold"] },
+      { id: "PLATINUM_ELITE", label: "Platinum Elite (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 0.50, keywords: ["platinum"] },
+      { id: "DIAMOND_ELITE", label: "Diamond Elite (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 0.50, keywords: ["diamond"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.ihg.com/onerewards/content/us/en/tier-benefits",
+    ruleSummary: "Official tiers: Club, Silver Elite, Gold Elite, Platinum Elite, Diamond Elite. Club members require qualifying activity every 12 months; Silver Elite and above points never expire."
+  },
+  {
+    code: "CLUB_ITC",
+    name: "Club ITC Green Points",
+    category: "Hotel Points",
+    tierFieldLabel: "Club ITC Tier",
+    keywords: ["club itc", "green points", "itc hotel", "platinum select"],
+    policy: "ROLLING_BATCH",
+    validityMonths: 36,
+    inactivityResetMonths: 0,
+    defaultVal: 1.00,
+    tiers: [
+      { id: "MEMBER", label: "Member (Base)", neverExpires: false, validityMonths: 36, defaultVal: 1.00, keywords: ["member"] },
+      { id: "SILVER", label: "Silver", neverExpires: false, validityMonths: 36, defaultVal: 1.00, keywords: ["silver"] },
+      { id: "GOLD", label: "Gold", neverExpires: false, validityMonths: 36, defaultVal: 1.00, keywords: ["gold"] },
+      { id: "PLATINUM", label: "Platinum (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 1.00, keywords: ["platinum"] },
+      { id: "PLATINUM_SELECT", label: "Platinum Select (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 1.00, keywords: ["platinum select"] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "https://www.itchotels.com/in/en/clubitc/membership-benefits",
+    ruleSummary: "Official tiers: Member, Silver, Gold, Platinum, Platinum Select. Green Points expire 3 years from accrual batch for Member/Silver/Gold; Platinum & Platinum Select points do not expire."
+  },
 
   // Custom
-  { code: "CUSTOM_LOY", name: "Other / Custom Loyalty Program", category: "Custom", keywords: [], policy: "ACTIVITY_RESET", validityMonths: 24, inactivityResetMonths: 0, defaultVal: 0.50, eliteWaiver: false, verifiedDate: "2026-12", sourceUrl: "", ruleSummary: "Custom loyalty program — configure tier, point value, and expiry rule below." }
+  {
+    code: "CUSTOM_LOY",
+    name: "Other / Custom Loyalty Program",
+    category: "Custom",
+    tierFieldLabel: "Membership Tier",
+    keywords: [],
+    policy: "ACTIVITY_RESET",
+    validityMonths: 24,
+    inactivityResetMonths: 0,
+    defaultVal: 0.50,
+    tiers: [
+      { id: "BASE", label: "Base / Member", neverExpires: false, validityMonths: 24, defaultVal: 0.50, keywords: [] },
+      { id: "SILVER", label: "Silver / Mid Tier", neverExpires: false, validityMonths: 24, defaultVal: 0.50, keywords: [] },
+      { id: "GOLD", label: "Gold / Top Tier", neverExpires: false, validityMonths: 24, defaultVal: 0.50, keywords: [] },
+      { id: "LIFETIME_NO_EXP", label: "Elite (No Expiry)", neverExpires: true, validityMonths: 0, defaultVal: 0.50, keywords: [] }
+    ],
+    verifiedDate: "2026-12",
+    sourceUrl: "",
+    ruleSummary: "Custom loyalty program — configure tier, point value, and expiry rule below."
+  }
 ];
+
+function getProgramAndTier(programCode, tierId) {
+  const prog = LOYALTY_PROGRAMS.find(p => p.code === programCode) || LOYALTY_PROGRAMS[0];
+  const tierObj = (prog.tiers || []).find(t => t.id === tierId) || prog.tiers[0];
+  return { prog, tierObj };
+}
 
 /* ============================================================================
    3. SAFE DATE HELPERS (LOCAL YYYY-MM-DD, LEAP-YEAR AWARE)
@@ -1210,7 +1572,6 @@ function nextFDPayoutBoundary(fd, cursorISO) {
 
 /* ============================================================================
    4. SHARED CAMERA SCAN, GALLERY / FILES / DRIVE OCR & SMART PARSERS
-      (SUPPORTS FD, SAVINGS ACCOUNT & LOYALTY WALLET FORMS)
    ============================================================================ */
 let tesseractLoaderPromise = null;
 
@@ -1394,7 +1755,6 @@ function parseAndFillSavingsText(text, sourceLabel) {
   const lower = text.toLowerCase();
   const detected = [];
 
-  // 1. Detect Bank
   for (const bank of BANK_DIRECTORY) {
     if (bank.code === "CUSTOM") continue;
     if (bank.keywords.some(kw => lower.includes(kw))) {
@@ -1405,7 +1765,6 @@ function parseAndFillSavingsText(text, sourceLabel) {
     }
   }
 
-  // 2. Detect Account Last 4 Digits / Number
   const acctMatch = text.match(/(?:a\/c|acct|account|savings|sb)\s*(?:no\.?|number|#|:|-)?\s*[X*•]*(\d{3,6})\b/i);
   if (acctMatch && acctMatch[1]) {
     const last4 = acctMatch[1].slice(-4);
@@ -1415,7 +1774,6 @@ function parseAndFillSavingsText(text, sourceLabel) {
     document.getElementById("sav-name").value = "Scanned Savings A/c";
   }
 
-  // 3. Detect Current Balance (prefer labeled Avl Bal / Balance first)
   const balMatch = text.match(/(?:avl\.?\s*bal(?:ance)?|available\s*balance|closing\s*balance|clear\s*bal(?:ance)?|balance)\s*(?:is|:|-|\s)*(?:₹|rs\.?|inr)?\s*([0-9,]{1,14}(?:\.\d{1,2})?)/i);
   if (balMatch && balMatch[1]) {
     const bal = Number(balMatch[1].replace(/,/g, ""));
@@ -1431,7 +1789,6 @@ function parseAndFillSavingsText(text, sourceLabel) {
     }
   }
 
-  // 4. Detect Savings Interest Rate (% p.a.)
   const rateMatches = [...text.matchAll(/(\d{1,2}(?:\.\d{1,2})?)\s*%/g)].map(m => Number(m[1]));
   const validSavRate = rateMatches.find(r => r >= 2.0 && r <= 9.5);
   if (validSavRate) {
@@ -1536,16 +1893,17 @@ function parseAndFillFDText(text, sourceLabel) {
   setScanProgress("fd", summary, 100);
 }
 
-/* --- 4C. LOYALTY WALLET TEXT / OCR EXTRACTOR --- */
+/* --- 4C. LOYALTY WALLET TEXT / OCR EXTRACTOR (DETECTS PROGRAM + OFFICIAL TIER) --- */
 function parseAndFillLoyaltyText(text, sourceLabel) {
   if (!text || !text.trim()) return;
   const lower = text.toLowerCase();
   const detected = [];
 
-  // 1. Detect Loyalty Program
+  let matchedProg = null;
   for (const prog of LOYALTY_PROGRAMS) {
     if (prog.code === "CUSTOM_LOY") continue;
     if (prog.keywords.some(kw => lower.includes(kw))) {
+      matchedProg = prog;
       document.getElementById("loy-program-code").value = prog.code;
       onLoyaltyProgramChange(false);
       detected.push(`Program: ${prog.name}`);
@@ -1553,18 +1911,21 @@ function parseAndFillLoyaltyText(text, sourceLabel) {
     }
   }
 
-  // 2. Detect Card / Membership Tier
-  if (/\b(infinia|burgundy\s*private|reserve|aurum|emeralde\s*private|platinum|diamond|maharaja\s*club\s*platinum|ambassador|titanium)\b/i.test(text)) {
-    document.getElementById("loy-tier").value = "TOP_ELITE";
-    onLoyaltyProgramChange(true);
-    detected.push("Tier: Top Elite");
-  } else if (/\b(gold|silver|diners\s*club\s*black|dcb|regalia\s*gold|atlas|sapphiro)\b/i.test(text)) {
-    document.getElementById("loy-tier").value = "MID_ELITE";
-    onLoyaltyProgramChange(true);
-    detected.push("Tier: Mid Elite");
+  // Match official program-specific tier keywords
+  const progToCheck = matchedProg || LOYALTY_PROGRAMS.find(p => p.code === document.getElementById("loy-program-code").value);
+  if (progToCheck && Array.isArray(progToCheck.tiers)) {
+    // Check from highest tier down to base tier so specific phrases (e.g. "Diamond Reserve", "Platinum Select", "Elite Gold") match first
+    for (let i = progToCheck.tiers.length - 1; i >= 0; i--) {
+      const t = progToCheck.tiers[i];
+      if (t.keywords && t.keywords.some(kw => lower.includes(kw))) {
+        document.getElementById("loy-tier").value = t.id;
+        onLoyaltyTierChange();
+        detected.push(`Tier: ${t.label}`);
+        break;
+      }
+    }
   }
 
-  // 3. Detect Points / Miles Balance
   let ptsFound = null;
   const ptsPatterns = [
     /(?:closing\s*balance|available\s*points|total\s*points|reward\s*points|edge\s*miles|edge\s*rewards|skywards\s*miles|avios|bluchips?|green\s*points|points\s*balance|miles\s*balance)\s*(?:is|:|-|\s)*([0-9,]{1,12})/i,
@@ -1591,7 +1952,6 @@ function parseAndFillLoyaltyText(text, sourceLabel) {
     detected.push(`Balance: ${ptsFound.toLocaleString("en-IN")} pts`);
   }
 
-  // 4. Detect Statement / Activity Date (pick latest date not in the future)
   const uniqueDates = extractDatesFromText(text);
   const pastOrTodayDates = uniqueDates.filter(d => d <= state.trackerDate);
   if (pastOrTodayDates.length > 0) {
@@ -1917,18 +2277,15 @@ function processFDUpTo(fd, targetDate) {
 }
 
 function computeBatchExpiryISO(wallet, earnedDateISO) {
-  const prog = LOYALTY_PROGRAMS.find(p => p.code === wallet.programCode) || LOYALTY_PROGRAMS[LOYALTY_PROGRAMS.length - 1];
-  const effectivePolicy = wallet.policyOverride && wallet.policyOverride !== "PROGRAM_DEFAULT"
-    ? wallet.policyOverride
-    : prog.policy;
+  const { prog, tierObj } = getProgramAndTier(wallet.programCode, wallet.tier);
+  const useProgramDefault = !wallet.policyOverride || wallet.policyOverride === "PROGRAM_DEFAULT";
 
+  if (useProgramDefault && tierObj && tierObj.neverExpires) {
+    return null;
+  }
+
+  const effectivePolicy = useProgramDefault ? prog.policy : wallet.policyOverride;
   if (effectivePolicy === "NEVER") return null;
-  if (prog.eliteWaiver && wallet.tier === "TOP_ELITE" && (!wallet.policyOverride || wallet.policyOverride === "PROGRAM_DEFAULT")) {
-    return null;
-  }
-  if (prog.code === "IHG" && (wallet.tier === "MID_ELITE" || wallet.tier === "TOP_ELITE") && (!wallet.policyOverride || wallet.policyOverride === "PROGRAM_DEFAULT")) {
-    return null;
-  }
 
   if (effectivePolicy === "EMIRATES_BIRTHMONTH") {
     const d = parseISO(earnedDateISO);
@@ -1941,15 +2298,19 @@ function computeBatchExpiryISO(wallet, earnedDateISO) {
   const baseDate = effectivePolicy === "ACTIVITY_RESET"
     ? (wallet.lastActivityDate || earnedDateISO)
     : earnedDateISO;
-  const months = prog.validityMonths || 24;
+  const months = (useProgramDefault && tierObj && tierObj.validityMonths > 0)
+    ? tierObj.validityMonths
+    : (prog.validityMonths || 24);
   return addMonthsClampedISO(baseDate, months, parseISO(baseDate).getDate());
 }
 
 function processLoyaltyWalletUpTo(wallet, targetDate) {
   if (!Array.isArray(wallet.batches)) wallet.batches = [];
-  const prog = LOYALTY_PROGRAMS.find(p => p.code === wallet.programCode) || LOYALTY_PROGRAMS[LOYALTY_PROGRAMS.length - 1];
+  const { prog, tierObj } = getProgramAndTier(wallet.programCode, wallet.tier);
+  const useProgramDefault = !wallet.policyOverride || wallet.policyOverride === "PROGRAM_DEFAULT";
+  const tierImmune = useProgramDefault && tierObj && tierObj.neverExpires;
 
-  if (prog.inactivityResetMonths > 0 && wallet.lastActivityDate) {
+  if (!tierImmune && prog.inactivityResetMonths > 0 && wallet.lastActivityDate) {
     const inactivityDeadline = addMonthsClampedISO(wallet.lastActivityDate, prog.inactivityResetMonths);
     if (inactivityDeadline <= targetDate) {
       const activeTotal = wallet.batches.reduce((s, b) => s + (b.expired ? 0 : b.points), 0);
@@ -2461,7 +2822,7 @@ function deleteFD(id) {
   renderAll();
 }
 
-/* --- LOYALTY CRUD & PER-BATCH FIFO ACTIVITY --- */
+/* --- LOYALTY CRUD & OFFICIAL PROGRAM-SPECIFIC TIERS --- */
 function populateLoyaltyPrograms(selectedCode) {
   const el = document.getElementById("loy-program-code");
   const groups = {};
@@ -2476,6 +2837,18 @@ function populateLoyaltyPrograms(selectedCode) {
   ).join("");
 }
 
+function populateLoyaltyTiers(prog, selectedTierId) {
+  const tierSel = document.getElementById("loy-tier");
+  document.getElementById("loy-tier-label").textContent = prog.tierFieldLabel || "Official Membership Tier";
+  const tiers = prog.tiers || [];
+  tierSel.innerHTML = tiers.map(t =>
+    `<option value="${esc(t.id)}" ${t.id === selectedTierId ? "selected" : ""}>${esc(t.label)}</option>`
+  ).join("");
+  if (!tiers.some(t => t.id === selectedTierId) && tiers[0]) {
+    tierSel.value = tiers[0].id;
+  }
+}
+
 function openLoyaltyModal(editId, highlightScan) {
   const existing = editId ? state.loyalty.find(l => l.id === editId) : null;
   document.getElementById("loyalty-modal-title").textContent = existing ? "Edit Loyalty Wallet" : "Add Loyalty Points / Miles Wallet";
@@ -2487,12 +2860,14 @@ function openLoyaltyModal(editId, highlightScan) {
   populateLoyaltyPrograms(existing ? existing.programCode : "HDFC_RP");
 
   document.getElementById("loy-custom-name").value = existing && existing.programCode === "CUSTOM_LOY" ? existing.programName : "";
-  document.getElementById("loy-tier").value = existing ? existing.tier : "STANDARD";
-  document.getElementById("loy-inr-val").value = existing ? existing.inrPerPoint : "0.50";
   document.getElementById("loy-birth-month").value = existing ? (existing.birthMonth || 1) : 1;
   document.getElementById("loy-policy-override").value = existing ? (existing.policyOverride || "PROGRAM_DEFAULT") : "PROGRAM_DEFAULT";
 
-  onLoyaltyProgramChange(Boolean(existing));
+  onLoyaltyProgramChange(Boolean(existing), existing ? existing.tier : null);
+
+  if (existing) {
+    document.getElementById("loy-inr-val").value = existing.inrPerPoint;
+  }
 
   const currentPts = existing
     ? existing.batches.reduce((s, b) => s + (b.expired ? 0 : b.points), 0)
@@ -2509,17 +2884,32 @@ function openLoyaltyModal(editId, highlightScan) {
   }
 }
 
-function onLoyaltyProgramChange(preserveVal) {
+function onLoyaltyProgramChange(preserveVal, preferredTierId) {
   const code = document.getElementById("loy-program-code").value;
   const prog = LOYALTY_PROGRAMS.find(p => p.code === code) || LOYALTY_PROGRAMS[0];
   document.getElementById("loy-custom-name-wrap").classList.toggle("hidden", code !== "CUSTOM_LOY");
   document.getElementById("loy-birth-month-wrap").classList.toggle("hidden", prog.policy !== "EMIRATES_BIRTHMONTH");
+
+  populateLoyaltyTiers(prog, preferredTierId || prog.tiers[0]?.id);
+
   if (!preserveVal) {
-    document.getElementById("loy-inr-val").value = prog.defaultVal.toFixed(2);
+    const activeTier = (prog.tiers || []).find(t => t.id === document.getElementById("loy-tier").value) || prog.tiers[0];
+    document.getElementById("loy-inr-val").value = ((activeTier && activeTier.defaultVal) || prog.defaultVal).toFixed(2);
   }
-  const srcLink = prog.sourceUrl ? ` • <a href="${esc(prog.sourceUrl)}" target="_blank" rel="noopener">Official Rules ↗</a>` : "";
+  const srcLink = prog.sourceUrl ? ` • <a href="${esc(prog.sourceUrl)}" target="_blank" rel="noopener">Official Tiers & Rules ↗</a>` : "";
   document.getElementById("loy-rule-box").innerHTML =
     `<strong>${esc(prog.name)} (2026 Rule):</strong> ${esc(prog.ruleSummary)}<br/><span class="text-xs text-muted">Verified: ${esc(prog.verifiedDate)}${srcLink}</span>`;
+}
+
+function onLoyaltyTierChange() {
+  const code = document.getElementById("loy-program-code").value;
+  const tierId = document.getElementById("loy-tier").value;
+  const { prog, tierObj } = getProgramAndTier(code, tierId);
+  if (tierObj && typeof tierObj.defaultVal === "number") {
+    document.getElementById("loy-inr-val").value = tierObj.defaultVal.toFixed(2);
+  } else {
+    document.getElementById("loy-inr-val").value = prog.defaultVal.toFixed(2);
+  }
 }
 
 function saveLoyaltyWallet(e) {
@@ -2777,8 +3167,8 @@ function loadSampleDemoData() {
   ];
   state.loyalty = [
     {
-      id: "loy_1", memberId: "m_1", programCode: "HDFC_RP", programName: "HDFC Bank Reward Points (Infinia/DCB/Regalia)",
-      tier: "TOP_ELITE", inrPerPoint: 1.0, lastActivityDate: today, birthMonth: 1, policyOverride: "PROGRAM_DEFAULT",
+      id: "loy_1", memberId: "m_1", programCode: "HDFC_RP", programName: "HDFC Bank Credit Card Reward Points",
+      tier: "INFINIA", inrPerPoint: 1.0, lastActivityDate: today, birthMonth: 1, policyOverride: "PROGRAM_DEFAULT",
       batches: [
         { id: "b_1", earnedDate: addDaysISO(today, -950), points: 18500, expired: false },
         { id: "b_2", earnedDate: addDaysISO(today, -120), points: 42000, expired: false }
@@ -2786,7 +3176,7 @@ function loadSampleDemoData() {
     },
     {
       id: "loy_2", memberId: "m_2", programCode: "MARRIOTT", programName: "Marriott Bonvoy",
-      tier: "MID_ELITE", inrPerPoint: 0.65, lastActivityDate: addDaysISO(today, -670), birthMonth: 5, policyOverride: "PROGRAM_DEFAULT",
+      tier: "PLATINUM_ELITE", inrPerPoint: 0.70, lastActivityDate: addDaysISO(today, -670), birthMonth: 5, policyOverride: "PROGRAM_DEFAULT",
       batches: [
         { id: "b_3", earnedDate: addDaysISO(today, -670), points: 64000, expired: false }
       ]
@@ -3122,6 +3512,8 @@ function renderLoyalty(loyList) {
   }
 
   container.innerHTML = loyList.map(w => {
+    const { tierObj } = getProgramAndTier(w.programCode, w.tier);
+    const tierDisplay = tierObj ? tierObj.label : String(w.tier || "Base");
     const activeBatches = (w.batches || []).filter(b => !b.expired && b.points > 0)
       .sort((a, b) => a.earnedDate.localeCompare(b.earnedDate));
     const expiredPts = (w.batches || []).filter(b => b.expired).reduce((s, b) => s + b.points, 0);
@@ -3135,7 +3527,7 @@ function renderLoyalty(loyList) {
         <div class="flex-between">
           <div>
             <span class="badge badge-violet">${esc(getMemberName(w.memberId))}</span>
-            <span class="badge badge-slate">${esc(w.tier.replace("_", " "))}</span>
+            <span class="badge badge-slate">${esc(tierDisplay)}</span>
           </div>
           <div class="text-right">
             <div class="font-extrabold num" style="font-size:17px;">${activePts.toLocaleString("en-IN")} pts</div>
@@ -3225,7 +3617,7 @@ function setupPWA() {
 
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       const swCode = `
-        const CACHE = "nidhivault-offline-v3";
+        const CACHE = "nidhivault-offline-v4";
         self.addEventListener("install", e => {
           self.skipWaiting();
           e.waitUntil(caches.open(CACHE).then(c => c.addAll(["./"]).catch(() => {})));
