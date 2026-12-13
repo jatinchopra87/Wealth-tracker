@@ -507,50 +507,27 @@
       <div class="scan-box" id="sav-scan-panel">
         <div class="flex-between">
           <div>
-            <strong style="font-size:13px;color:#0f172a;">✨ Auto-Fill Savings Account Details</strong>
-            <div class="text-xs text-muted">Snap passbook/netbanking screen, pick screenshot from Gallery / Files / Drive, or paste balance SMS</div>
+            <strong style="font-size:13px;color:#0f172a;">✨ Gemini Scanner Redirect</strong>
+            <div class="text-xs text-muted">Opens Gemini to scan your photo/screenshot, then paste the extracted details back here</div>
           </div>
-          <button type="button" class="btn btn-sm btn-outline" onclick="toggleScanPaste('sav')">📋 Paste Text</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="toggleScanPaste('sav')">📋 Paste Result</button>
         </div>
 
         <div class="flex-wrap mt-2">
-          <label class="btn btn-sm btn-blue" style="cursor:pointer;">
-            📷 Scan with Camera
-            <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="handleSmartImageScan(event, 'sav')" />
-          </label>
-          <label class="btn btn-sm btn-emerald" style="cursor:pointer;">
-            🖼️ Gallery / Files / Drive
-            <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleSmartImageScan(event, 'sav')" />
-          </label>
-          <select id="sav-ocr-preset" class="btn-sm btn-outline" style="padding:4px 8px;" title="Image cleanup mode for OCR">
-            <option value="AUTO">Filter: Auto (Best for screens)</option>
-            <option value="SHARP_BW">Filter: Crisp B&amp;W (Small text)</option>
-            <option value="DARK_INVERT">Filter: Dark Theme Invert</option>
-          </select>
+          <button type="button" class="btn btn-sm btn-blue" onclick="redirectToGeminiScanner('sav')">✨ Open Gemini Scanner</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="copyGeminiPrompt('sav')">Copy Scanner Prompt</button>
         </div>
 
         <div id="sav-paste-wrap" class="hidden mt-2">
-          <textarea id="sav-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste bank balance SMS, statement header, or netbanking summary..."></textarea>
+          <textarea id="sav-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste Gemini's scanned output or savings SMS here..."></textarea>
           <div class="flex-between mt-1">
-            <span class="text-xs text-muted">Extracts bank, account last 4 digits, balance & rate %</span>
-            <button type="button" class="btn btn-sm btn-primary" onclick="parseAndFillSavingsText(document.getElementById('sav-paste-text').value, 'Pasted text')">Extract & Fill</button>
+            <span class="text-xs text-muted">Auto-fills bank, account last 4 digits, balance & rate %</span>
+            <button type="button" class="btn btn-sm btn-primary" onclick="parseAndFillSavingsText(document.getElementById('sav-paste-text').value, 'Gemini scan')">Fill Form</button>
           </div>
         </div>
 
         <div id="sav-scan-status-wrap" class="hidden mt-2">
-          <div class="flex-between text-xs">
-            <strong id="sav-scan-status-text" style="color:#1e3a8a;">Preparing image...</strong>
-            <span id="sav-scan-pct" class="mono">0%</span>
-          </div>
-          <div class="progress-bar-wrap">
-            <div class="progress-bar-fill" id="sav-scan-bar"></div>
-          </div>
-          <img id="sav-scan-thumb" class="scan-preview-img hidden" alt="Scanned savings preview" />
-          <details id="sav-ocr-raw-details" class="hidden mt-2 text-xs">
-            <summary style="cursor:pointer;font-weight:600;color:#334155;">View Recognized Text (Tap to inspect or edit)</summary>
-            <textarea id="sav-ocr-raw-text" rows="3" style="width:100%;margin-top:6px;padding:6px;border-radius:7px;border:1px solid var(--border-strong);font-size:11px;"></textarea>
-            <button type="button" class="btn btn-sm btn-outline mt-1" onclick="parseAndFillSavingsText(document.getElementById('sav-ocr-raw-text').value, 'Edited OCR text')">Re-Run Extraction on Text</button>
-          </details>
+          <div class="text-xs" id="sav-scan-status-text" style="color:#1e3a8a;font-weight:600;"></div>
         </div>
       </div>
 
@@ -618,50 +595,27 @@
       <div class="scan-box" id="fd-scan-panel">
         <div class="flex-between">
           <div>
-            <strong style="font-size:13px;color:#0f172a;">✨ Auto-Fill FD Details (No Typing Needed)</strong>
-            <div class="text-xs text-muted">Snap your laptop screen, pick a screenshot from Gallery / Files / Google Drive, or paste SMS text</div>
+            <strong style="font-size:13px;color:#0f172a;">✨ Gemini Scanner Redirect</strong>
+            <div class="text-xs text-muted">Opens Gemini to scan your FD photo/screenshot, then paste the extracted details back here</div>
           </div>
-          <button type="button" class="btn btn-sm btn-outline" onclick="toggleScanPaste('fd')">📋 Paste Text</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="toggleScanPaste('fd')">📋 Paste Result</button>
         </div>
 
         <div class="flex-wrap mt-2">
-          <label class="btn btn-sm btn-blue" style="cursor:pointer;">
-            📷 Scan with Camera
-            <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="handleSmartImageScan(event, 'fd')" />
-          </label>
-          <label class="btn btn-sm btn-emerald" style="cursor:pointer;">
-            🖼️ Gallery / Files / Drive
-            <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleSmartImageScan(event, 'fd')" />
-          </label>
-          <select id="fd-ocr-preset" class="btn-sm btn-outline" style="padding:4px 8px;" title="Image cleanup mode for OCR">
-            <option value="AUTO">Filter: Auto (Best for screens)</option>
-            <option value="SHARP_BW">Filter: Crisp B&amp;W (Small text)</option>
-            <option value="DARK_INVERT">Filter: Dark Theme Invert</option>
-          </select>
+          <button type="button" class="btn btn-sm btn-blue" onclick="redirectToGeminiScanner('fd')">✨ Open Gemini Scanner</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="copyGeminiPrompt('fd')">Copy Scanner Prompt</button>
         </div>
 
         <div id="fd-paste-wrap" class="hidden mt-2">
-          <textarea id="fd-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste FD SMS, email confirmation, or copied netbanking text here..."></textarea>
+          <textarea id="fd-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste Gemini's scanned FD output or FD SMS here..."></textarea>
           <div class="flex-between mt-1">
-            <span class="text-xs text-muted">Extracts bank, principal, rate %, dates & tenure</span>
-            <button type="button" class="btn btn-sm btn-primary" onclick="parseAndFillFDText(document.getElementById('fd-paste-text').value, 'Pasted text')">Extract & Fill</button>
+            <span class="text-xs text-muted">Auto-fills bank, principal, rate %, dates & tenure</span>
+            <button type="button" class="btn btn-sm btn-primary" onclick="parseAndFillFDText(document.getElementById('fd-paste-text').value, 'Gemini scan')">Fill Form</button>
           </div>
         </div>
 
         <div id="fd-scan-status-wrap" class="hidden mt-2">
-          <div class="flex-between text-xs">
-            <strong id="fd-scan-status-text" style="color:#1e3a8a;">Preparing image...</strong>
-            <span id="fd-scan-pct" class="mono">0%</span>
-          </div>
-          <div class="progress-bar-wrap">
-            <div class="progress-bar-fill" id="fd-scan-bar"></div>
-          </div>
-          <img id="fd-scan-thumb" class="scan-preview-img hidden" alt="Scanned FD preview" />
-          <details id="fd-ocr-raw-details" class="hidden mt-2 text-xs">
-            <summary style="cursor:pointer;font-weight:600;color:#334155;">View Recognized Text (Tap to inspect or edit)</summary>
-            <textarea id="fd-ocr-raw-text" rows="3" style="width:100%;margin-top:6px;padding:6px;border-radius:7px;border:1px solid var(--border-strong);font-size:11px;"></textarea>
-            <button type="button" class="btn btn-sm btn-outline mt-1" onclick="parseAndFillFDText(document.getElementById('fd-ocr-raw-text').value, 'Edited OCR text')">Re-Run Extraction on Text</button>
-          </details>
+          <div class="text-xs" id="fd-scan-status-text" style="color:#1e3a8a;font-weight:600;"></div>
         </div>
       </div>
 
@@ -796,50 +750,27 @@
       <div class="scan-box-violet" id="loy-scan-panel">
         <div class="flex-between">
           <div>
-            <strong style="font-size:13px;color:#0f172a;">✨ Auto-Fill Points / Miles from Statement or App</strong>
-            <div class="text-xs text-muted">Snap card statement/app screen, pick screenshot from Gallery / Files / Drive, or paste SMS</div>
+            <strong style="font-size:13px;color:#0f172a;">✨ Gemini Scanner Redirect</strong>
+            <div class="text-xs text-muted">Opens Gemini to scan your statement/app screen, then paste the extracted details back here</div>
           </div>
-          <button type="button" class="btn btn-sm btn-outline" onclick="toggleScanPaste('loy')">📋 Paste Text</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="toggleScanPaste('loy')">📋 Paste Result</button>
         </div>
 
         <div class="flex-wrap mt-2">
-          <label class="btn btn-sm btn-blue" style="cursor:pointer;">
-            📷 Scan with Camera
-            <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="handleSmartImageScan(event, 'loy')" />
-          </label>
-          <label class="btn btn-sm btn-violet" style="cursor:pointer;">
-            🖼️ Gallery / Files / Drive
-            <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleSmartImageScan(event, 'loy')" />
-          </label>
-          <select id="loy-ocr-preset" class="btn-sm btn-outline" style="padding:4px 8px;" title="Image cleanup mode for OCR">
-            <option value="AUTO">Filter: Auto (Best for screens)</option>
-            <option value="SHARP_BW">Filter: Crisp B&amp;W (Small text)</option>
-            <option value="DARK_INVERT">Filter: Dark Theme Invert</option>
-          </select>
+          <button type="button" class="btn btn-sm btn-blue" onclick="redirectToGeminiScanner('loy')">✨ Open Gemini Scanner</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="copyGeminiPrompt('loy')">Copy Scanner Prompt</button>
         </div>
 
         <div id="loy-paste-wrap" class="hidden mt-2">
-          <textarea id="loy-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste credit card statement points block, airline/hotel dashboard text, or reward SMS..."></textarea>
+          <textarea id="loy-paste-text" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste Gemini's scanned loyalty output or statement summary here..."></textarea>
           <div class="flex-between mt-1">
-            <span class="text-xs text-muted">Extracts program, official tier, points/miles balance & date</span>
-            <button type="button" class="btn btn-sm btn-violet" onclick="parseAndFillLoyaltyText(document.getElementById('loy-paste-text').value, 'Pasted text')">Extract & Fill</button>
+            <span class="text-xs text-muted">Auto-fills program, official tier, points/miles balance & date</span>
+            <button type="button" class="btn btn-sm btn-violet" onclick="parseAndFillLoyaltyText(document.getElementById('loy-paste-text').value, 'Gemini scan')">Fill Form</button>
           </div>
         </div>
 
         <div id="loy-scan-status-wrap" class="hidden mt-2">
-          <div class="flex-between text-xs">
-            <strong id="loy-scan-status-text" style="color:#4c1d95;">Preparing image...</strong>
-            <span id="loy-scan-pct" class="mono">0%</span>
-          </div>
-          <div class="progress-bar-wrap" style="background:#ede9fe;">
-            <div class="progress-bar-fill" id="loy-scan-bar" style="background:var(--violet);"></div>
-          </div>
-          <img id="loy-scan-thumb" class="scan-preview-img hidden" alt="Scanned loyalty preview" />
-          <details id="loy-ocr-raw-details" class="hidden mt-2 text-xs">
-            <summary style="cursor:pointer;font-weight:600;color:#334155;">View Recognized Text (Tap to inspect or edit)</summary>
-            <textarea id="loy-ocr-raw-text" rows="3" style="width:100%;margin-top:6px;padding:6px;border-radius:7px;border:1px solid var(--border-strong);font-size:11px;"></textarea>
-            <button type="button" class="btn btn-sm btn-outline mt-1" onclick="parseAndFillLoyaltyText(document.getElementById('loy-ocr-raw-text').value, 'Edited OCR text')">Re-Run Extraction on Text</button>
-          </details>
+          <div class="text-xs" id="loy-scan-status-text" style="color:#4c1d95;font-weight:600;"></div>
         </div>
       </div>
 
@@ -1586,9 +1517,8 @@ function nextFDPayoutBoundary(fd, cursorISO) {
 }
 
 /* ============================================================================
-   4. MULTI-PASS OCR, CLIPBOARD PASTE & SMART EXTRACTION ENGINE (v8)
+   4. GEMINI SCANNER REDIRECT & SMART EXTRACTION ENGINE (v9)
    ============================================================================ */
-let tesseractLoaderPromise = null;
 
 function toggleScanPaste(prefix) {
   document.getElementById(`${prefix}-paste-wrap`).classList.toggle("hidden");
@@ -1596,251 +1526,48 @@ function toggleScanPaste(prefix) {
 
 function resetScanUI(prefix) {
   document.getElementById(`${prefix}-scan-status-wrap`).classList.add("hidden");
-  document.getElementById(`${prefix}-scan-thumb`).classList.add("hidden");
-  document.getElementById(`${prefix}-ocr-raw-details`).classList.add("hidden");
   document.getElementById(`${prefix}-paste-wrap`).classList.add("hidden");
   document.getElementById(`${prefix}-paste-text`).value = "";
 }
 
-function setScanProgress(prefix, text, pct) {
+function setScanStatus(prefix, message) {
   const wrap = document.getElementById(`${prefix}-scan-status-wrap`);
   wrap.classList.remove("hidden");
-  document.getElementById(`${prefix}-scan-status-text`).textContent = text;
-  document.getElementById(`${prefix}-scan-pct`).textContent = Math.round(pct) + "%";
-  document.getElementById(`${prefix}-scan-bar`).style.width = Math.min(100, Math.max(0, pct)) + "%";
+  document.getElementById(`${prefix}-scan-status-text`).textContent = message;
 }
 
-function loadTesseractLibrary() {
-  if (window.Tesseract) return Promise.resolve(window.Tesseract);
-  if (tesseractLoaderPromise) return tesseractLoaderPromise;
-  tesseractLoaderPromise = new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
-    script.async = true;
-    script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error("OCR engine unavailable"));
-    script.onerror = () => {
-      tesseractLoaderPromise = null;
-      reject(new Error("Could not load on-device OCR engine (check internet connection on first scan)."));
-    };
-    document.head.appendChild(script);
-  });
-  return tesseractLoaderPromise;
+function buildGeminiScannerPrompt(prefix) {
+  if (prefix === "fd") {
+    return "Extract all Fixed Deposit details from this image/screen in a clean single summary block: Bank name, Deposit/Receipt number, Principal/Deposit amount (INR), Interest rate (% p.a.), Start/Booking date, Tenure (months or days), Maturity date, Maturity value (INR), and whether interest is Reinvested or Paid out / Auto-closed.";
+  }
+  if (prefix === "sav") {
+    return "Extract all Savings Account details from this image/screen in a clean single summary block: Bank name, Account number or last 4 digits, Current/Available balance (INR), and Annual interest rate (% p.a.).";
+  }
+  return "Extract all Loyalty Points / Miles details from this image/screen in a clean single summary block: Program name, Card/Membership tier, Current points/miles balance, and Latest statement or activity date.";
 }
 
-function computeOtsuThreshold(grayArr) {
-  const hist = new Array(256).fill(0);
-  for (let i = 0; i < grayArr.length; i++) {
-    hist[Math.min(255, Math.max(0, grayArr[i] | 0))]++;
-  }
-  const total = grayArr.length;
-  let sumAll = 0;
-  for (let t = 0; t < 256; t++) sumAll += t * hist[t];
-
-  let sumBg = 0;
-  let weightBg = 0;
-  let maxVar = -1;
-  let bestThresh = 140;
-
-  for (let t = 0; t < 256; t++) {
-    weightBg += hist[t];
-    if (weightBg === 0) continue;
-    const weightFg = total - weightBg;
-    if (weightFg === 0) break;
-    sumBg += t * hist[t];
-    const meanBg = sumBg / weightBg;
-    const meanFg = (sumAll - sumBg) / weightFg;
-    const betweenVar = weightBg * weightFg * (meanBg - meanFg) * (meanBg - meanFg);
-    if (betweenVar > maxVar) {
-      maxVar = betweenVar;
-      bestThresh = t;
-    }
-  }
-  return bestThresh;
-}
-
-function createBaseCanvasFromImage(img, showThumbPrefix, dataUrl) {
-  if (showThumbPrefix && dataUrl) {
-    const thumbEl = document.getElementById(`${showThumbPrefix}-scan-thumb`);
-    if (thumbEl) {
-      thumbEl.src = dataUrl;
-      thumbEl.classList.remove("hidden");
-    }
-  }
-  let w = img.width;
-  let h = img.height;
-  const maxSide = Math.max(w, h);
-  if (maxSide < 1400) {
-    const scale = Math.min(2.5, 1800 / Math.max(1, maxSide));
-    w = Math.round(w * scale);
-    h = Math.round(h * scale);
-  } else if (maxSide > 2400) {
-    const scale = 2400 / maxSide;
-    w = Math.round(w * scale);
-    h = Math.round(h * scale);
-  }
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, 0, 0, w, h);
-  return canvas;
-}
-
-function applyFilterToCanvas(sourceCanvas, mode) {
-  const w = sourceCanvas.width;
-  const h = sourceCanvas.height;
-  const out = document.createElement("canvas");
-  out.width = w;
-  out.height = h;
-  const ctx = out.getContext("2d");
-  ctx.drawImage(sourceCanvas, 0, 0);
-
+async function copyGeminiPrompt(prefix) {
+  const promptText = buildGeminiScannerPrompt(prefix);
   try {
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const d = imgData.data;
-    const gray = new Uint8Array(w * h);
-
-    let meanLum = 0;
-    for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-      const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
-      gray[p] = lum;
-      meanLum += lum;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(promptText);
+      setScanStatus(prefix, "Copied Gemini scanner prompt! Paste it in Gemini with your photo/screenshot, then paste Gemini's reply below.");
+      return;
     }
-    meanLum /= Math.max(1, gray.length);
-
-    const shouldInvert = mode === "DARK_INVERT" || (mode === "AUTO" && meanLum < 95);
-    if (shouldInvert) {
-      for (let p = 0; p < gray.length; p++) {
-        gray[p] = 255 - gray[p];
-      }
-    }
-
-    const thresh = computeOtsuThreshold(gray);
-    if (mode === "SHARP_BW") {
-      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-        const v = gray[p] >= thresh ? 255 : 0;
-        d[i] = d[i + 1] = d[i + 2] = v;
-      }
-    } else {
-      const gain = 1.5;
-      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-        const stretched = (gray[p] - thresh) * gain + 148;
-        const v = Math.min(255, Math.max(0, stretched));
-        d[i] = d[i + 1] = d[i + 2] = v;
-      }
-    }
-    ctx.putImageData(imgData, 0, 0);
   } catch (e) {}
-  return out;
+  document.getElementById(`${prefix}-paste-wrap`).classList.remove("hidden");
+  setScanStatus(prefix, "Prompt ready: " + promptText);
 }
 
-function readImageFromBlobOrFile(blobOrFile) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Unable to read image file."));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Invalid image format."));
-      img.onload = () => resolve({ img, dataUrl: reader.result });
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(blobOrFile);
-  });
+function redirectToGeminiScanner(prefix) {
+  const promptText = buildGeminiScannerPrompt(prefix);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(promptText).catch(() => {});
+  }
+  document.getElementById(`${prefix}-paste-wrap`).classList.remove("hidden");
+  setScanStatus(prefix, "Opening Gemini Scanner... Upload your photo/screenshot in Gemini, then paste Gemini's extracted details below.");
+  window.open("https://gemini.google.com/app", "_blank", "noopener");
 }
-
-async function runMultiPassOCR(blobOrFile, prefix, sourceLabel) {
-  const presetEl = document.getElementById(`${prefix}-ocr-preset`);
-  const preset = presetEl ? presetEl.value : "AUTO";
-
-  setScanProgress(prefix, "Preparing high-clarity image...", 10);
-  const { img, dataUrl } = await readImageFromBlobOrFile(blobOrFile);
-  const baseCanvas = createBaseCanvasFromImage(img, prefix, dataUrl);
-
-  setScanProgress(prefix, "Loading OCR engine...", 22);
-  const Tesseract = await loadTesseractLibrary();
-
-  const canvasPass1 = applyFilterToCanvas(baseCanvas, preset);
-  const res1 = await Tesseract.recognize(canvasPass1, "eng", {
-    tessedit_pageseg_mode: "6",
-    logger: m => {
-      if (m.status === "recognizing text" && typeof m.progress === "number") {
-        setScanProgress(prefix, "Pass 1: Reading numbers & labels...", 25 + m.progress * 35);
-      }
-    }
-  });
-
-  let bestText = (res1?.data?.text || "").trim();
-  const hasDigit = /\d/.test(bestText);
-  const hasCurrencyOrRate = /(?:₹|rs|inr|%|\d{1,2}\.\d{2}|\d{1,2}[-\/][a-z0-9]{2,4}[-\/]\d{2,4})/i.test(bestText);
-
-  // If Pass 1 missed key financial tokens or was very short, run a second B&W threshold pass
-  if (!hasDigit || !hasCurrencyOrRate || bestText.length < 25) {
-    setScanProgress(prefix, "Pass 2: Retrying with crisp B&W threshold...", 65);
-    const canvasPass2 = applyFilterToCanvas(baseCanvas, "SHARP_BW");
-    const res2 = await Tesseract.recognize(canvasPass2, "eng", {
-      tessedit_pageseg_mode: "4",
-      logger: m => {
-        if (m.status === "recognizing text" && typeof m.progress === "number") {
-          setScanProgress(prefix, "Pass 2: Refining text...", 65 + m.progress * 30);
-        }
-      }
-    });
-    const text2 = (res2?.data?.text || "").trim();
-    if (text2.length > bestText.length || (!hasDigit && /\d/.test(text2))) {
-      bestText = text2;
-    }
-  }
-
-  document.getElementById(`${prefix}-ocr-raw-details`).classList.remove("hidden");
-  document.getElementById(`${prefix}-ocr-raw-text`).value = bestText;
-
-  if (!bestText) {
-    setScanProgress(prefix, "No readable text found — crop closer or paste text/summary.", 100);
-    return;
-  }
-
-  if (prefix === "fd") parseAndFillFDText(bestText, sourceLabel);
-  else if (prefix === "sav") parseAndFillSavingsText(bestText, sourceLabel);
-  else if (prefix === "loy") parseAndFillLoyaltyText(bestText, sourceLabel);
-}
-
-async function handleSmartImageScan(event, prefix) {
-  const file = event.target.files?.[0];
-  event.target.value = "";
-  if (!file) return;
-  try {
-    await runMultiPassOCR(file, prefix, file.name || "Scanned image");
-  } catch (err) {
-    setScanProgress(prefix, "Scan note: " + err.message, 100);
-  }
-}
-
-// Allow pasting a screenshot directly (Ctrl+V / Cmd+V or paste into paste-text box)
-document.addEventListener("paste", async event => {
-  const items = event.clipboardData?.items;
-  if (!items) return;
-  for (const item of items) {
-    if (item.type && item.type.startsWith("image/")) {
-      const file = item.getAsFile();
-      if (!file) continue;
-      const prefix = document.getElementById("fd-modal")?.classList.contains("open") ? "fd"
-        : document.getElementById("savings-modal")?.classList.contains("open") ? "sav"
-        : document.getElementById("loyalty-modal")?.classList.contains("open") ? "loy"
-        : null;
-      if (prefix) {
-        event.preventDefault();
-        try {
-          await runMultiPassOCR(file, prefix, "Pasted screenshot");
-        } catch (err) {
-          setScanProgress(prefix, "Paste OCR note: " + err.message, 100);
-        }
-      }
-      break;
-    }
-  }
-});
 
 function repairNumericToken(token) {
   return token
@@ -1942,7 +1669,7 @@ function extractInterestRates(text, minRate, maxRate) {
   return [...new Set(rates)];
 }
 
-/* --- 4A. SAVINGS ACCOUNT TEXT / OCR EXTRACTOR --- */
+/* --- 4A. SAVINGS ACCOUNT TEXT EXTRACTOR --- */
 function parseAndFillSavingsText(text, sourceLabel) {
   if (!text || !text.trim()) return;
   const lower = text.toLowerCase();
@@ -1989,12 +1716,12 @@ function parseAndFillSavingsText(text, sourceLabel) {
   }
 
   const summary = detected.length
-    ? `Auto-filled (${detected.join(" • ")}) — please verify below before saving.`
-    : `Text read from ${sourceLabel}, but standard savings fields weren't matched. Check 'View Recognized Text' or enter manually.`;
-  setScanProgress("sav", summary, 100);
+    ? `Auto-filled from ${sourceLabel}: ${detected.join(" • ")}`
+    : `No standard savings fields matched in ${sourceLabel}. Fill remaining fields manually.`;
+  setScanStatus("sav", summary);
 }
 
-/* --- 4B. FIXED DEPOSIT TEXT / OCR EXTRACTOR (LINE & VALUE-AWARE) --- */
+/* --- 4B. FIXED DEPOSIT TEXT EXTRACTOR --- */
 function parseAndFillFDText(text, sourceLabel) {
   if (!text || !text.trim()) return;
   const lower = text.toLowerCase();
@@ -2149,12 +1876,12 @@ function parseAndFillFDText(text, sourceLabel) {
 
   updateFDPreview();
   const summary = detected.length
-    ? `Auto-filled (${detected.join(" • ")}) — please verify below before saving.`
-    : `Text read from ${sourceLabel}, but standard FD labels weren't matched. Check 'View Recognized Text' or fill fields manually.`;
-  setScanProgress("fd", summary, 100);
+    ? `Auto-filled from ${sourceLabel}: ${detected.join(" • ")}`
+    : `No standard FD fields matched in ${sourceLabel}. Fill remaining fields manually.`;
+  setScanStatus("fd", summary);
 }
 
-/* --- 4C. LOYALTY WALLET TEXT / OCR EXTRACTOR --- */
+/* --- 4C. LOYALTY WALLET TEXT EXTRACTOR --- */
 function parseAndFillLoyaltyText(text, sourceLabel) {
   if (!text || !text.trim()) return;
   const lower = text.toLowerCase();
@@ -2229,9 +1956,9 @@ function parseAndFillLoyaltyText(text, sourceLabel) {
   }
 
   const summary = detected.length
-    ? `Auto-filled (${detected.join(" • ")}) — please verify below before saving.`
-    : `Text read from ${sourceLabel}, but standard points labels weren't matched. Check 'View Recognized Text' or enter manually.`;
-  setScanProgress("loy", summary, 100);
+    ? `Auto-filled from ${sourceLabel}: ${detected.join(" • ")}`
+    : `No standard points fields matched in ${sourceLabel}. Fill remaining fields manually.`;
+  setScanStatus("loy", summary);
 }
 
 /* ============================================================================
