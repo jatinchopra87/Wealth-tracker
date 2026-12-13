@@ -352,6 +352,7 @@
       <button class="btn btn-primary" onclick="openSavingsModal()">+ Add Savings Account</button>
       <button class="btn btn-emerald" onclick="openFDModal()">+ Add Fixed Deposit (FD)</button>
       <button class="btn btn-violet" onclick="openLoyaltyModal()">+ Add Loyalty Wallet</button>
+      <button class="btn btn-blue" onclick="openBulkImportModal()">📦 Bulk Import (Multiple FDs &amp; Savings)</button>
     </div>
     <div class="flex-wrap text-xs text-muted">
       <span>📷 Camera / Screenshot / Drive OCR available inside Savings, FD & Loyalty forms</span>
@@ -493,6 +494,87 @@
 </main>
 
 <!-- ==================== MODALS ==================== -->
+
+<!-- BULK MULTI-FILE / MIXED FD & SAVINGS IMPORT MODAL -->
+<div class="modal-backdrop" id="bulk-modal">
+  <div class="modal" style="max-width:760px;">
+    <div class="modal-head">
+      <h3>📦 Bulk Add Multiple FDs &amp; Savings Accounts</h3>
+      <button class="btn-sm btn-outline" onclick="closeModal('bulk-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="scan-box">
+        <div class="flex-between">
+          <div>
+            <strong style="font-size:13.5px;color:#0f172a;">Step 1: Scan Multiple Files in Gemini OR Select Files Directly</strong>
+            <div class="text-xs text-muted">Upload multiple FD advices &amp; savings screenshots together in Gemini, or select multiple files below</div>
+          </div>
+        </div>
+
+        <div class="flex-wrap mt-2">
+          <button type="button" class="btn btn-sm btn-blue" onclick="redirectToGeminiBulkScanner()">✨ Open Gemini Scanner (Multi-File)</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="copyGeminiBulkPrompt()">📋 Copy Multi-Item Prompt</button>
+          <label class="btn btn-sm btn-emerald" style="cursor:pointer;">
+            📂 Select Files (PDF / Images / TXT / CSV)
+            <input type="file" id="bulk-multi-files" multiple accept="image/*,.pdf,.txt,.csv,application/pdf,text/plain,text/csv" style="display:none;" onchange="handleBulkFilesUpload(event)" />
+          </label>
+          <button type="button" class="btn btn-sm btn-outline" onclick="toggleBulkDrivePanel()">☁️ Google Drive Link / File</button>
+        </div>
+
+        <div id="bulk-drive-wrap" class="hidden mt-2" style="background:#ffffff;border:1px solid var(--border-strong);border-radius:9px;padding:10px;">
+          <div class="text-xs font-bold" style="color:#0f172a;">Import from Google Drive Links (PDF, Text, CSV or Shared File)</div>
+          <div class="text-xs text-muted mt-1">Paste one or more Google Drive share links (one per line). Public/anyone-with-link files are fetched &amp; parsed automatically; for private Drive files, download or open in Gemini and paste below.</div>
+          <textarea id="bulk-drive-urls" rows="2" style="width:100%;margin-top:6px;padding:7px;border-radius:7px;border:1px solid var(--border-strong);font-size:12px;" placeholder="https://drive.google.com/file/d/.../view?usp=sharing"></textarea>
+          <div class="flex-between mt-1">
+            <span class="text-xs text-muted">Supports PDF &amp; text exports from Google Drive</span>
+            <button type="button" class="btn btn-sm btn-blue" onclick="importFromGoogleDriveLinks()">⬇️ Fetch &amp; Parse Drive Links</button>
+          </div>
+        </div>
+
+        <div id="bulk-status-wrap" class="hidden mt-2">
+          <div class="text-xs font-bold" id="bulk-status-text" style="color:#1e3a8a;"></div>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="flex-between">
+          <label>Step 2: Paste Combined Gemini Output (Multiple FDs &amp; Savings Mixed)</label>
+          <button type="button" class="btn btn-sm btn-primary" onclick="parseBulkMixedText(document.getElementById('bulk-paste-text').value, 'Pasted text')">🔍 Parse &amp; Preview All Items</button>
+        </div>
+        <textarea id="bulk-paste-text" rows="5" style="width:100%;padding:9px;border-radius:9px;border:1px solid var(--border-strong);font-size:12px;" placeholder="Paste Gemini's extracted list of FDs and Savings Accounts here (separated by --- or blank lines)..."></textarea>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label>Default Family Member (if holder name not in text)</label>
+          <select id="bulk-default-member"></select>
+        </div>
+        <div class="field">
+          <label>Past Start Date Handling for FDs</label>
+          <select id="bulk-past-mode">
+            <option value="FROM_TODAY">Track from Today (No duplicate past credits)</option>
+            <option value="BACKFILL">Backfill Historical Credits from Start Date</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Parsed Items Preview & Quick Edit List -->
+      <div id="bulk-preview-section" class="hidden">
+        <div class="flex-between" style="margin-bottom:8px;">
+          <strong style="font-size:13.5px;" id="bulk-preview-heading">Detected Items (0)</strong>
+          <button type="button" class="btn btn-sm btn-outline" onclick="clearBulkPreview()">Clear List</button>
+        </div>
+        <div id="bulk-items-container" style="display:flex;flex-direction:column;gap:10px;max-height:340px;overflow-y:auto;padding-right:2px;"></div>
+      </div>
+
+      <div class="flex-between" style="border-top:1px solid var(--border);padding-top:12px;">
+        <button type="button" class="btn btn-outline" onclick="closeModal('bulk-modal')">Cancel</button>
+        <button type="button" class="btn btn-emerald" id="bulk-commit-btn" disabled onclick="commitAllBulkItems()">✅ Add All Items (0)</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 
 <!-- SAVINGS MODAL (WITH CAMERA SCAN, GALLERY/FILES/DRIVE PICKER & SMS PASTE) -->
 <div class="modal-backdrop" id="savings-modal">
@@ -1841,27 +1923,51 @@ function parseAndFillFDText(text, sourceLabel) {
     detected.push(`Start: ${startDateVal}`);
   }
 
-  // 6. Tenure ("Tenure: 2 Years (24 months)", "Period : 2 Years", "18 Months")
-  const periodRaw = sameLineValue(/(?:period|tenure|term)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([^\r\n]{2,30})/i);
-  const tMatch = (periodRaw && periodRaw.match(/(\d{1,4})\s*(months?|mos?|mths?|days?|dys?|years?|yrs?)/i))
-    || text.match(/\b(\d{1,4})\s*(months?|mos?|mths?|days?|dys?|years?|yrs?)\b/i);
+  // 6. Tenure ("Tenure: 4 Years 364 Days", "2 Years (24 months)", "18 Months", or Start -> Maturity Date)
+  const periodRaw = sameLineValue(/(?:period|tenure|term)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([^\r\n]{2,40})/i);
+  const searchScope = periodRaw || text;
 
-  if (tMatch) {
-    const val = Number(tMatch[1]);
-    const unitRaw = tMatch[2].toLowerCase();
-    if (unitRaw.startsWith("day") || unitRaw.startsWith("dy")) {
+  // Check if compound tenure (e.g., "4 Years 364 Days", "1 Year 6 Months", "2 Years 15 Days")
+  const yrsMatch = searchScope.match(/\b(\d{1,3})\s*(?:years?|yrs?)\b/i);
+  const mosMatch = searchScope.match(/\b(\d{1,4})\s*(?:months?|mos?|mths?)\b/i);
+  const dysMatch = searchScope.match(/\b(\d{1,4})\s*(?:days?|dys?)\b/i);
+
+  const isCompound = (yrsMatch && (mosMatch || dysMatch) && !/\(\s*\d+\s*months?\s*\)/i.test(searchScope))
+    || (mosMatch && dysMatch);
+
+  if (isCompound && startDateVal && matDateVal && matDateVal > startDateVal) {
+    // Exact day count between Start Date (14-DEC-2025) and Maturity Date (13-DEC-2030) = 1825 days!
+    const exactDays = daysBetween(startDateVal, matDateVal);
+    if (exactDays >= 1 && exactDays <= 3650) {
       document.getElementById("fd-tenure-unit").value = "DAYS";
-      document.getElementById("fd-tenure-val").value = Math.min(3650, val);
-      detected.push(`Tenure: ${val}d`);
-    } else if (unitRaw.startsWith("year") || unitRaw.startsWith("yr")) {
-      document.getElementById("fd-tenure-unit").value = "MONTHS";
-      document.getElementById("fd-tenure-val").value = Math.min(120, val * 12);
-      detected.push(`Tenure: ${val * 12}m`);
-    } else {
-      document.getElementById("fd-tenure-unit").value = "MONTHS";
-      document.getElementById("fd-tenure-val").value = Math.min(120, val);
-      detected.push(`Tenure: ${val}m`);
+      document.getElementById("fd-tenure-val").value = exactDays;
+      detected.push(`Tenure: ${exactDays}d (${periodRaw || "compound"})`);
     }
+  } else if (isCompound && yrsMatch && dysMatch) {
+    const approxDays = Number(yrsMatch[1]) * 365 + Number(dysMatch[1]);
+    document.getElementById("fd-tenure-unit").value = "DAYS";
+    document.getElementById("fd-tenure-val").value = Math.min(3650, approxDays);
+    detected.push(`Tenure: ${approxDays}d`);
+  } else if (isCompound && yrsMatch && mosMatch) {
+    const totalMonths = Number(yrsMatch[1]) * 12 + Number(mosMatch[1]);
+    document.getElementById("fd-tenure-unit").value = "MONTHS";
+    document.getElementById("fd-tenure-val").value = Math.min(120, totalMonths);
+    detected.push(`Tenure: ${totalMonths}m`);
+  } else if (mosMatch) {
+    const val = Number(mosMatch[1]);
+    document.getElementById("fd-tenure-unit").value = "MONTHS";
+    document.getElementById("fd-tenure-val").value = Math.min(120, val);
+    detected.push(`Tenure: ${val}m`);
+  } else if (yrsMatch) {
+    const val = Number(yrsMatch[1]);
+    document.getElementById("fd-tenure-unit").value = "MONTHS";
+    document.getElementById("fd-tenure-val").value = Math.min(120, val * 12);
+    detected.push(`Tenure: ${val * 12}m`);
+  } else if (dysMatch) {
+    const val = Number(dysMatch[1]);
+    document.getElementById("fd-tenure-unit").value = "DAYS";
+    document.getElementById("fd-tenure-val").value = Math.min(3650, val);
+    detected.push(`Tenure: ${val}d`);
   } else if (startDateVal && matDateVal && matDateVal > startDateVal) {
     const diffDays = daysBetween(startDateVal, matDateVal);
     if (diffDays >= 7 && diffDays <= 3650) {
@@ -2013,6 +2119,611 @@ function parseAndFillLoyaltyText(text, sourceLabel) {
     ? `Auto-filled from ${sourceLabel}: ${detected.join(" • ")}`
     : `No standard points fields matched in ${sourceLabel}. Fill remaining fields manually.`;
   setScanStatus("loy", summary);
+}
+
+
+/* ============================================================================
+   4D. BULK MULTI-FILE / MIXED FD & SAVINGS PARSER & BATCH IMPORTER (v13)
+   ============================================================================ */
+let bulkDraftItems = [];
+let bulkTesseractPromise = null;
+let pdfJsLoaderPromise = null;
+
+function toggleBulkDrivePanel() {
+  document.getElementById("bulk-drive-wrap").classList.toggle("hidden");
+}
+
+function loadPdfJsLibrary() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (pdfJsLoaderPromise) return pdfJsLoaderPromise;
+  pdfJsLoaderPromise = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.min.mjs";
+    s.type = "module";
+    const inlineHook = document.createElement("script");
+    inlineHook.type = "module";
+    inlineHook.textContent = `
+      import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.min.mjs";
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.worker.min.mjs";
+      window.pdfjsLib = pdfjsLib;
+      window.dispatchEvent(new Event("nidhivault-pdfjs-ready"));
+    `;
+    const onReady = () => {
+      window.removeEventListener("nidhivault-pdfjs-ready", onReady);
+      resolve(window.pdfjsLib);
+    };
+    window.addEventListener("nidhivault-pdfjs-ready", onReady);
+    document.head.appendChild(s);
+    document.head.appendChild(inlineHook);
+    setTimeout(() => {
+      if (!window.pdfjsLib) {
+        pdfJsLoaderPromise = null;
+        reject(new Error("Could not load PDF reader library (check connection)."));
+      }
+    }, 12000);
+  });
+  return pdfJsLoaderPromise;
+}
+
+async function extractTextFromPDFBuffer(arrayBuffer, fileLabel) {
+  const pdfjsLib = await loadPdfJsLibrary();
+  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+  const pdf = await loadingTask.promise;
+  const pageTexts = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    setBulkStatus(`Reading PDF ${fileLabel} (page ${p}/${pdf.numPages})...`);
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const strings = content.items.map(it => it.str).filter(Boolean);
+    if (strings.length) {
+      pageTexts.push(strings.join(" "));
+    }
+  }
+  return pageTexts.join("\n---\n").trim();
+}
+
+function extractGoogleDriveFileId(urlOrId) {
+  const trimmed = (urlOrId || "").trim();
+  if (!trimmed) return null;
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(trimmed)) return trimmed;
+  let m = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (m && m[1]) return m[1];
+  m = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m && m[1]) return m[1];
+  m = trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  if (m && m[1]) return m[1];
+  return null;
+}
+
+async function importFromGoogleDriveLinks() {
+  const rawInput = document.getElementById("bulk-drive-urls").value || "";
+  const lines = rawInput.split(/[\r\n,]+/).map(s => s.trim()).filter(Boolean);
+  if (!lines.length) {
+    setBulkStatus("Paste at least one Google Drive link first.");
+    return;
+  }
+
+  const collected = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fileId = extractGoogleDriveFileId(line);
+    if (!fileId) {
+      setBulkStatus(`Skipping unrecognized Drive link on line ${i + 1}.`);
+      continue;
+    }
+    const downloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
+    setBulkStatus(`Fetching Google Drive file ${i + 1}/${lines.length}...`);
+    try {
+      const resp = await fetch(downloadUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const contentType = (resp.headers.get("content-type") || "").toLowerCase();
+      const buf = await resp.arrayBuffer();
+      const headerBytes = new Uint8Array(buf.slice(0, 5));
+      const isPdf = contentType.includes("pdf") || String.fromCharCode(...headerBytes) === "%PDF-";
+
+      if (isPdf) {
+        const pdfText = await extractTextFromPDFBuffer(buf, `Drive #${i + 1}`);
+        if (pdfText) collected.push(pdfText);
+      } else {
+        const dec = new TextDecoder("utf-8", { fatal: false });
+        const txt = dec.decode(buf).trim();
+        // Guard against HTML login/preview pages returned for restricted Drive links
+        if (txt && !/<!doctype\s+html|<html[\s>]/i.test(txt)) {
+          collected.push(txt);
+        } else {
+          setBulkStatus(`Drive file ${i + 1} requires sign-in or is a Google Doc/Sheet. Share as 'Anyone with the link can view' or download/paste into Gemini.`);
+        }
+      }
+    } catch (err) {
+      setBulkStatus(`Could not fetch Drive file ${i + 1} directly (${err.message}). If private, download it or use Gemini Scanner and paste below.`);
+    }
+  }
+
+  if (collected.length) {
+    const ta = document.getElementById("bulk-paste-text");
+    const joined = collected.join("\n---\n");
+    ta.value = ta.value.trim() ? (ta.value.trim() + "\n---\n" + joined) : joined;
+    parseBulkMixedText(ta.value, `${collected.length} Google Drive file(s)`);
+  }
+}
+
+async function handleBulkFilesUpload(event) {
+  const files = Array.from(event.target.files || []);
+  event.target.value = "";
+  if (!files.length) return;
+
+  const collectedBlocks = [];
+
+  for (let idx = 0; idx < files.length; idx++) {
+    const file = files[idx];
+    const nameLower = (file.name || "").toLowerCase();
+    const isPdf = file.type === "application/pdf" || nameLower.endsWith(".pdf");
+    const isText = file.type.startsWith("text/") || nameLower.endsWith(".txt") || nameLower.endsWith(".csv");
+
+    if (isPdf) {
+      try {
+        const buf = await file.arrayBuffer();
+        const pdfText = await extractTextFromPDFBuffer(buf, file.name);
+        if (pdfText) {
+          collectedBlocks.push(pdfText);
+        } else {
+          setBulkStatus(`PDF "${file.name}" had no selectable text (scanned image PDF). Opening OCR on page 1...`);
+          const Tesseract = await loadBulkTesseract();
+          const pdfjsLib = await loadPdfJsLibrary();
+          const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+          const page = await pdf.getPage(1);
+          const vp = page.getViewport({ scale: 2.0 });
+          const c = document.createElement("canvas");
+          c.width = vp.width; c.height = vp.height;
+          await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+          const res = await Tesseract.recognize(c, "eng", { tessedit_pageseg_mode: "6" });
+          if (res?.data?.text?.trim()) collectedBlocks.push(res.data.text.trim());
+        }
+      } catch (err) {
+        setBulkStatus(`PDF error on ${file.name}: ${err.message}`);
+      }
+    } else if (isText) {
+      setBulkStatus(`Reading text file ${idx + 1}/${files.length}: ${file.name}...`);
+      const txt = await file.text();
+      if (txt.trim()) collectedBlocks.push(txt.trim());
+    } else if (file.type.startsWith("image/")) {
+      setBulkStatus(`Scanning image ${idx + 1}/${files.length} (${file.name})...`);
+      try {
+        const Tesseract = await loadBulkTesseract();
+        const dataUrl = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.onerror = () => rej(new Error("Read error"));
+          r.readAsDataURL(file);
+        });
+        const result = await Tesseract.recognize(dataUrl, "eng", { tessedit_pageseg_mode: "6" });
+        const ocrTxt = (result?.data?.text || "").trim();
+        if (ocrTxt) collectedBlocks.push(ocrTxt);
+      } catch (err) {
+        collectedBlocks.push(`/* Could not scan ${file.name}: ${err.message} */`);
+      }
+    }
+  }
+
+  const combined = collectedBlocks.join("\n---\n");
+  const ta = document.getElementById("bulk-paste-text");
+  ta.value = ta.value.trim() ? (ta.value.trim() + "\n---\n" + combined) : combined;
+
+  if (combined.trim()) {
+    parseBulkMixedText(ta.value, `${files.length} uploaded file(s)`);
+  } else {
+    setBulkStatus("No readable text extracted from selected files.");
+  }
+}
+
+function detectBankFromText(text) {
+  const lower = text.toLowerCase();
+  for (const bank of BANK_DIRECTORY) {
+    if (bank.code === "CUSTOM") continue;
+    if (bank.keywords.some(kw => lower.includes(kw))) return bank;
+  }
+  return BANK_DIRECTORY.find(b => b.code === "CUSTOM");
+}
+
+function matchOrSuggestMember(text, fallbackMemberId) {
+  const holderMatch = text.match(/(?:holder\s*name|received\s*from|account\s*holder|customer\s*name|name)\s*[:=\-—|]+\s*([^\r\n|]+)/i);
+  if (holderMatch && holderMatch[1]) {
+    const rawHolder = holderMatch[1].replace(/^(?:mr\.?|ms\.?|mrs\.?|shri|smt\.?)\s+/i, "").trim();
+    if (rawHolder.length >= 2) {
+      const existing = state.members.find(m =>
+        m.name.toLowerCase().includes(rawHolder.toLowerCase()) ||
+        rawHolder.toLowerCase().includes(m.name.toLowerCase())
+      );
+      if (existing) return existing.id;
+    }
+  }
+  for (const m of state.members) {
+    if (m.name && m.name !== "Primary Member" && text.toLowerCase().includes(m.name.toLowerCase())) {
+      return m.id;
+    }
+  }
+  return fallbackMemberId;
+}
+
+function parseSingleBlockToItem(blockText, fallbackMemberId) {
+  const clean = blockText.trim();
+  if (!clean || clean.length < 12) return null;
+  const lower = clean.toLowerCase();
+
+  function sameLineVal(rx) {
+    for (const line of clean.split(/\r?\n/)) {
+      const m = line.match(rx);
+      if (m && m[1] && m[1].trim()) return m[1].trim();
+    }
+    return null;
+  }
+
+  // Classify block: Fixed Deposit vs Savings Account
+  const explicitSavings = /type\s*[:=\-]\s*savings|savings\s*account\s*(?:summary|details)?|available\s*balance|avl\.?\s*bal|closing\s*balance/i.test(clean);
+  const explicitFD = /type\s*[:=\-]\s*(?:fixed\s*deposit|fd)|fixed\s*deposit|deposit\s*(?:\/\s*receipt)?\s*(?:no|number)|maturity\s*date|date\s*of\s*maturity|tenure|period\s*[:=\-]/i.test(clean);
+
+  const isFD = explicitFD || (!explicitSavings && /(?:maturity|tenure|re[-\s]?invest|auto\s*clos)/i.test(clean));
+  const isSavings = !isFD && (explicitSavings || /(?:savings|balance|a\/c|acct)/i.test(clean));
+
+  if (!isFD && !isSavings) return null;
+
+  const bank = detectBankFromText(clean);
+  const memberId = matchOrSuggestMember(clean, fallbackMemberId);
+
+  if (isSavings) {
+    const acctMatch = clean.match(/(?:account\s*(?:number|no\.?)|a\/c|acct|savings)\s*(?:\/\s*last\s*4\s*digits)?\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*[X*•]*(\d{3,16})/i);
+    const tail4 = acctMatch && acctMatch[1] ? acctMatch[1].slice(-4) : "";
+    const name = tail4 ? `Savings ••${tail4}` : "Imported Savings A/c";
+
+    let balance = 0;
+    const balRaw = sameLineVal(/(?:current\s*(?:\/\s*available)?\s*balance|available\s*balance|avl\.?\s*bal(?:ance)?|closing\s*balance|balance)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{1,20})/i);
+    if (balRaw) {
+      const numPart = balRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
+      if (numPart) balance = Math.max(0, Number(repairNumericToken(numPart[1]).replace(/[^0-9.]/g, "")) || 0);
+    }
+    if (!balance) {
+      const amts = extractCurrencyAmounts(clean, 1);
+      if (amts.length) balance = amts[0];
+    }
+
+    const rates = extractInterestRates(clean, 1.0, 12.0);
+    const rate = rates.length ? rates[0] : 3.0;
+
+    return {
+      uid: "bulk_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      kind: "SAVINGS",
+      memberId,
+      bankCode: bank.code,
+      bankName: bank.name,
+      name,
+      balance: Math.round(balance * 100) / 100,
+      rate,
+      freq: bank.savFreq || "CALENDAR_QUARTER"
+    };
+  }
+
+  // Otherwise parse as Fixed Deposit
+  const depNumRaw = sameLineVal(/(?:deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|Ss]{4,18})/i);
+  const cleanNum = depNumRaw ? repairNumericToken(depNumRaw).replace(/[^0-9]/g, "") : "";
+  const label = cleanNum.length >= 4 ? `FD ${cleanNum}` : "Imported FD";
+
+  let rate = 7.0;
+  const rateRaw = sameLineVal(/(?:rate\s*of\s*interest|interest\s*rate|roi|rate)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|Ss.,]{1,7})\s*%?/i);
+  if (rateRaw) {
+    const r = Number(repairNumericToken(rateRaw).replace(/[^0-9.]/g, ""));
+    if (!isNaN(r) && r >= 2.0 && r <= 16.0) rate = r;
+  } else {
+    const rates = extractInterestRates(clean, 2.0, 16.0);
+    if (rates.length) rate = rates[0];
+  }
+
+  let principal = 0;
+  let maturityVal = 0;
+  const depAmtRaw = sameLineVal(/(?:principal\s*(?:\/\s*deposit)?\s*(?:amt|amount)?|deposit\s*(?:amt|amount))\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
+  if (depAmtRaw) {
+    const np = depAmtRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
+    if (np) principal = Number(repairNumericToken(np[1]).replace(/[^0-9.]/g, "")) || 0;
+  }
+  const matAmtRaw = sameLineVal(/maturity\s*(?:val(?:ue)?|amt|amount)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
+  if (matAmtRaw) {
+    const np = matAmtRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
+    if (np) maturityVal = Number(repairNumericToken(np[1]).replace(/[^0-9.]/g, "")) || 0;
+  }
+  if (!principal) {
+    const amts = extractCurrencyAmounts(clean, 500).filter(n => n < 10000000000).sort((a, b) => a - b);
+    if (amts.length >= 1) principal = amts[0];
+    if (!maturityVal && amts.length >= 2 && amts[1] > principal && amts[1] < principal * 2.5) maturityVal = amts[1];
+  }
+
+  let startDate = state.trackerDate;
+  let matDate = null;
+  const startRaw = sameLineVal(/(?:start\s*(?:\/\s*booking)?\s*date|booking\s*date|date\s*of\s*deposit|deposit\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/\.\s]{6,18})/i);
+  if (startRaw) startDate = normalizeExtractedDate(startRaw) || startDate;
+  const matRaw = sameLineVal(/(?:date\s*of\s*maturity|maturity\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/\.\s]{6,18})/i);
+  if (matRaw) matDate = normalizeExtractedDate(matRaw);
+
+  const uniqueDates = extractDatesFromText(clean);
+  if (!startRaw && uniqueDates.length >= 1) startDate = uniqueDates[0];
+  if (!matDate && uniqueDates.length >= 2) matDate = uniqueDates[uniqueDates.length - 1];
+
+  // Compound / standard tenure
+  let tenureUnit = "MONTHS";
+  let tenureVal = 12;
+  const periodRaw = sameLineVal(/(?:period|tenure|term)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([^\r\n]{2,40})/i);
+  const scope = periodRaw || clean;
+  const yrsM = scope.match(/\b(\d{1,3})\s*(?:years?|yrs?)\b/i);
+  const mosM = scope.match(/\b(\d{1,4})\s*(?:months?|mos?|mths?)\b/i);
+  const dysM = scope.match(/\b(\d{1,4})\s*(?:days?|dys?)\b/i);
+  const isComp = (yrsM && (mosM || dysM) && !/\(\s*\d+\s*months?\s*\)/i.test(scope)) || (mosM && dysM);
+
+  if (isComp && startDate && matDate && matDate > startDate) {
+    const exactD = daysBetween(startDate, matDate);
+    if (exactD >= 1 && exactD <= 3650) { tenureUnit = "DAYS"; tenureVal = exactD; }
+  } else if (isComp && yrsM && dysM) {
+    tenureUnit = "DAYS"; tenureVal = Math.min(3650, Number(yrsM[1]) * 365 + Number(dysM[1]));
+  } else if (isComp && yrsM && mosM) {
+    tenureUnit = "MONTHS"; tenureVal = Math.min(120, Number(yrsM[1]) * 12 + Number(mosM[1]));
+  } else if (mosM) {
+    tenureUnit = "MONTHS"; tenureVal = Math.min(120, Number(mosM[1]));
+  } else if (yrsM) {
+    tenureUnit = "MONTHS"; tenureVal = Math.min(120, Number(yrsM[1]) * 12);
+  } else if (dysM) {
+    tenureUnit = "DAYS"; tenureVal = Math.min(3650, Number(dysM[1]));
+  } else if (startDate && matDate && matDate > startDate) {
+    const d = daysBetween(startDate, matDate);
+    if (d >= 7 && d <= 3650) { tenureUnit = "DAYS"; tenureVal = d; }
+  }
+
+  // Cumulative vs Non-Cumulative
+  const isNonCum = /non[-\s]?cumulative|\bpaid\s*out\b|\bpayout\b|quarterly\s*(?:payout|frequency|interest)|monthly\s*(?:payout|frequency|interest)/i.test(clean);
+  const payoutMode = isNonCum ? "CREDIT_SAVINGS" : "REINVEST";
+
+  let quarterStrategy = bank.fdStrategy || "BOOKING_ANNIVERSARY";
+  if (isNonCum && /monthly\s*(?:payout|frequency|interest|credit)/i.test(clean)) {
+    quarterStrategy = "MONTHLY";
+  }
+
+  // Maturity Instruction
+  const norm = clean.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ");
+  let maturityInst = "RENEW_ALL";
+  if (/auto\s*[-\s]?\s*clos|maturity\s*instruction\s*[:=\-]?\s*(?:auto\s*[-\s]?\s*)?clos|\bclose\s*(?:on|at)\s*maturity\b/i.test(norm)) {
+    maturityInst = "CLOSE_TO_SAVINGS";
+  } else if (/renew.*principal\s*only|principal\s*only/i.test(norm)) {
+    maturityInst = "RENEW_PRINCIPAL";
+  }
+
+  // Target account tail4
+  const acctTargetMatch = clean.match(/(?:transferred\s*to\s*(?:account|a\/c)?|transfer\s*to|credit\s*to\s*(?:account|a\/c)?)\s*[:=\-]?\s*[X*•]*(\d{4,16})/i);
+  const targetTail4 = acctTargetMatch && acctTargetMatch[1] ? acctTargetMatch[1].slice(-4) : "";
+
+  return {
+    uid: "bulk_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+    kind: "FD",
+    memberId,
+    bankCode: bank.code,
+    bankName: bank.name,
+    label,
+    principal: Math.round(principal * 100) / 100,
+    rate,
+    startDate,
+    tenureUnit,
+    tenureVal,
+    quarterStrategy,
+    payoutMode,
+    maturityInst,
+    receiptOverride: maturityVal > principal ? maturityVal : 0,
+    targetTail4
+  };
+}
+
+function splitBulkTextIntoBlocks(rawText) {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) return [];
+
+  // 1. Split by explicit separator lines (---, ===, ***)
+  if (/^\s*[-=*]{3,}\s*$/m.test(trimmed)) {
+    return trimmed.split(/^\s*[-=*]{3,}\s*$/m).map(s => s.trim()).filter(Boolean);
+  }
+
+  // 2. Split before repeated "Type: Fixed Deposit" / "Type: Savings" / "Fixed Deposit Summary" / "Savings Account Summary" headers
+  const headerSplit = trimmed.split(/(?=(?:^|\n)\s*(?:###\s*)?(?:\d+[\.\)]\s*)?(?:type\s*[:=\-]\s*(?:fixed\s*deposit|fd|savings)|fixed\s*deposit\s*(?:summary|advice|details|#\d)|savings\s*account\s*(?:summary|details|#\d)))/i)
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (headerSplit.length > 1) return headerSplit;
+
+  // 3. Otherwise treat as single block
+  return [trimmed];
+}
+
+function parseBulkMixedText(rawText, sourceLabel) {
+  const blocks = splitBulkTextIntoBlocks(rawText);
+  const fallbackMemberId = document.getElementById("bulk-default-member").value || state.members[0].id;
+  const parsed = [];
+
+  for (const b of blocks) {
+    const item = parseSingleBlockToItem(b, fallbackMemberId);
+    if (item) parsed.push(item);
+  }
+
+  bulkDraftItems = parsed;
+  renderBulkPreviewList();
+  setBulkStatus(
+    parsed.length
+      ? `Parsed ${parsed.length} item(s) from ${sourceLabel} (${parsed.filter(x => x.kind === "FD").length} FD, ${parsed.filter(x => x.kind === "SAVINGS").length} Savings). Review below and click Add All.`
+      : `Could not detect FD or Savings blocks from ${sourceLabel}. Separate multiple items with '---' on its own line.`
+  );
+}
+
+function removeBulkDraftItem(uid) {
+  bulkDraftItems = bulkDraftItems.filter(x => x.uid !== uid);
+  renderBulkPreviewList();
+}
+
+function updateBulkDraftField(uid, field, val) {
+  const item = bulkDraftItems.find(x => x.uid === uid);
+  if (!item) return;
+  if (field === "principal" || field === "balance" || field === "rate" || field === "tenureVal") {
+    item[field] = Number(val) || 0;
+  } else {
+    item[field] = val;
+  }
+}
+
+function clearBulkPreview() {
+  bulkDraftItems = [];
+  renderBulkPreviewList();
+}
+
+function updateBulkCommitButton() {
+  const btn = document.getElementById("bulk-commit-btn");
+  btn.disabled = bulkDraftItems.length === 0;
+  btn.textContent = `✅ Add All Items (${bulkDraftItems.length})`;
+}
+
+function renderBulkPreviewList() {
+  const sec = document.getElementById("bulk-preview-section");
+  const container = document.getElementById("bulk-items-container");
+  updateBulkCommitButton();
+
+  if (!bulkDraftItems.length) {
+    sec.classList.add("hidden");
+    container.innerHTML = "";
+    return;
+  }
+
+  sec.classList.remove("hidden");
+  document.getElementById("bulk-preview-heading").textContent =
+    `Ready to Import: ${bulkDraftItems.length} Item(s) (${bulkDraftItems.filter(x => x.kind === "FD").length} FD, ${bulkDraftItems.filter(x => x.kind === "SAVINGS").length} Savings)`;
+
+  const memberOpts = (selId) => state.members.map(m =>
+    `<option value="${esc(m.id)}" ${m.id === selId ? "selected" : ""}>${esc(m.name)}</option>`
+  ).join("");
+
+  container.innerHTML = bulkDraftItems.map((item, i) => {
+    if (item.kind === "SAVINGS") {
+      return `
+        <div class="info-box info-box-blue">
+          <div class="flex-between">
+            <div><span class="badge badge-blue">#${i + 1} SAVINGS ACCOUNT</span> <strong>${esc(item.bankName)}</strong></div>
+            <button type="button" class="btn-sm btn-rose-ghost" onclick="removeBulkDraftItem('${esc(item.uid)}')">Remove</button>
+          </div>
+          <div class="form-grid mt-2" style="grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;">
+            <div class="field"><label>Member</label><select onchange="updateBulkDraftField('${esc(item.uid)}','memberId',this.value)">${memberOpts(item.memberId)}</select></div>
+            <div class="field"><label>Account Label</label><input type="text" value="${esc(item.name)}" onchange="updateBulkDraftField('${esc(item.uid)}','name',this.value)" /></div>
+            <div class="field"><label>Balance (₹)</label><input type="number" step="0.01" value="${item.balance}" onchange="updateBulkDraftField('${esc(item.uid)}','balance',this.value)" /></div>
+            <div class="field"><label>Rate (%)</label><input type="number" step="0.01" value="${item.rate}" onchange="updateBulkDraftField('${esc(item.uid)}','rate',this.value)" /></div>
+          </div>
+        </div>
+      `;
+    }
+
+    const matPreview = computeFDMatDate(item.startDate, item.tenureUnit, item.tenureVal);
+    return `
+      <div class="info-box info-box-emerald">
+        <div class="flex-between">
+          <div>
+            <span class="badge badge-emerald">#${i + 1} FIXED DEPOSIT</span>
+            <strong>${esc(item.bankName)}</strong>
+            <span class="text-xs text-muted">(${item.payoutMode === "REINVEST" ? "Cumulative" : "Non-Cumulative"} • ${item.maturityInst === "CLOSE_TO_SAVINGS" ? "Auto-Close" : "Auto-Renew"})</span>
+          </div>
+          <button type="button" class="btn-sm btn-rose-ghost" onclick="removeBulkDraftItem('${esc(item.uid)}')">Remove</button>
+        </div>
+        <div class="form-grid mt-2" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;">
+          <div class="field"><label>Member</label><select onchange="updateBulkDraftField('${esc(item.uid)}','memberId',this.value)">${memberOpts(item.memberId)}</select></div>
+          <div class="field"><label>FD Label</label><input type="text" value="${esc(item.label)}" onchange="updateBulkDraftField('${esc(item.uid)}','label',this.value)" /></div>
+          <div class="field"><label>Principal (₹)</label><input type="number" step="0.01" value="${item.principal}" onchange="updateBulkDraftField('${esc(item.uid)}','principal',this.value)" /></div>
+          <div class="field"><label>Rate (%)</label><input type="number" step="0.01" value="${item.rate}" onchange="updateBulkDraftField('${esc(item.uid)}','rate',this.value)" /></div>
+          <div class="field"><label>Start Date</label><input type="date" value="${esc(item.startDate)}" onchange="updateBulkDraftField('${esc(item.uid)}','startDate',this.value)" /></div>
+          <div class="field"><label>Tenure (${item.tenureUnit === "DAYS" ? "Days" : "Months"})</label><input type="number" value="${item.tenureVal}" onchange="updateBulkDraftField('${esc(item.uid)}','tenureVal',this.value)" /></div>
+        </div>
+        <div class="text-xs text-muted mt-1">Projects to Maturity: <strong>${esc(matPreview)}</strong>${item.targetTail4 ? ` • Target A/c: ••${esc(item.targetTail4)}` : ""}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+function commitAllBulkItems() {
+  if (!bulkDraftItems.length) return;
+  const pastMode = document.getElementById("bulk-past-mode").value;
+  let savAdded = 0;
+  let fdAdded = 0;
+
+  // 1. Add all Savings Accounts first so newly imported FDs in the same batch can link to them!
+  for (const item of bulkDraftItems) {
+    if (item.kind !== "SAVINGS") continue;
+    const newSav = {
+      id: "sav_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+      memberId: item.memberId,
+      bankCode: item.bankCode,
+      bankName: item.bankName,
+      name: item.name.trim() || "Imported Savings",
+      balance: Math.max(0, Number(item.balance) || 0),
+      rate: Math.max(0, Number(item.rate) || 0),
+      freq: item.freq || "CALENDAR_QUARTER",
+      lastCreditedDate: state.trackerDate
+    };
+    state.savings.push(newSav);
+    addLedgerEntry(state.trackerDate, newSav.memberId, "Account Added (Bulk)", `Added ${newSav.bankName} (${newSav.name})`, formatINR(newSav.balance));
+    savAdded++;
+  }
+
+  // 2. Add all Fixed Deposits
+  for (const item of bulkDraftItems) {
+    if (item.kind !== "FD") continue;
+    const principal = Math.max(100, Number(item.principal) || 0);
+    const rate = Math.max(0.1, Number(item.rate) || 0);
+    const startDate = item.startDate || state.trackerDate;
+    const maturityDate = computeFDMatDate(startDate, item.tenureUnit, item.tenureVal);
+
+    // Match linked savings account by tail4 digits first, then by member
+    let linkedSav = item.targetTail4
+      ? state.savings.find(s => s.name && s.name.includes(item.targetTail4))
+      : null;
+    if (!linkedSav) {
+      linkedSav = state.savings.find(s => s.memberId === item.memberId) || state.savings[0] || null;
+    }
+
+    const isPast = startDate < state.trackerDate;
+    const effectivePastMode = isPast ? pastMode : "BACKFILL";
+
+    const newFD = {
+      id: "fd_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+      memberId: item.memberId,
+      bankCode: item.bankCode,
+      bankName: item.bankName,
+      label: item.label.trim() || "Imported FD",
+      principal,
+      currentValue: principal,
+      totalCreditedInterest: 0,
+      rate,
+      startDate,
+      tenureUnit: item.tenureUnit,
+      tenureVal: item.tenureVal,
+      maturityDate,
+      quarterStrategy: item.quarterStrategy,
+      payoutMode: item.payoutMode,
+      maturityInst: item.maturityInst,
+      linkedSavingsId: linkedSav ? linkedSav.id : "",
+      receiptOverride: Number(item.receiptOverride) || 0,
+      status: "ACTIVE",
+      needsRateCheck: false,
+      lastCreditedDate: effectivePastMode === "FROM_TODAY" ? state.trackerDate : startDate
+    };
+
+    state.fds.push(newFD);
+    addLedgerEntry(state.trackerDate, newFD.memberId, "FD Booked (Bulk)", `${newFD.bankName} — ${newFD.label} @ ${rate}%`, formatINR(principal));
+    if (effectivePastMode === "BACKFILL") {
+      processFDUpTo(newFD, state.trackerDate);
+    }
+    fdAdded++;
+  }
+
+  bulkDraftItems = [];
+  saveState();
+  closeModal("bulk-modal");
+  renderAll();
+  alert(`Successfully added ${fdAdded} Fixed Deposit(s) and ${savAdded} Savings Account(s)!`);
 }
 
 /* ============================================================================
