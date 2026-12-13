@@ -566,7 +566,7 @@
         <div class="field">
           <label>Interest Credit Frequency</label>
           <select id="sav-freq">
-            <option value="CALENDAR_QUARTER">Calendar Quarter-End (Mar 31, Jun 30, Sep 30, Dec 31)</option>
+            <option value="CALENDAR_QUARTER">Quarterly — Calendar Quarter-End (Mar/Jun/Sep/Dec)</option>
             <option value="CALENDAR_MONTH">Calendar Month-End (Last day of every month)</option>
           </select>
         </div>
@@ -673,11 +673,11 @@
 
       <div class="form-grid">
         <div class="field">
-          <label>Interest Quarter / Cycle Rule</label>
+          <label>Compounding / Payout Frequency</label>
           <select id="fd-quarter-strategy" onchange="updateFDPreview()">
-            <option value="BOOKING_ANNIVERSARY">Booking-Date Quarter (Every 3M from Start Date)</option>
-            <option value="CALENDAR_QUARTER">Calendar Quarter-End (Mar 31, Jun 30, Sep 30, Dec 31)</option>
-            <option value="MONTHLY">Monthly (Booking-Date Anniversary)</option>
+            <option value="BOOKING_ANNIVERSARY">Quarterly — Booking-Date Anniversary (Every 3M)</option>
+            <option value="CALENDAR_QUARTER">Quarterly — Calendar Quarter-End (Mar/Jun/Sep/Dec)</option>
+            <option value="MONTHLY">Monthly (Every 1M from Start Date)</option>
             <option value="AT_MATURITY">Simple / At Maturity Only</option>
           </select>
         </div>
@@ -1721,12 +1721,13 @@ function parseAndFillSavingsText(text, sourceLabel) {
   setScanStatus("sav", summary);
 }
 
-/* --- 4B. FIXED DEPOSIT TEXT EXTRACTOR --- */
+/* --- 4B. FIXED DEPOSIT TEXT EXTRACTOR (GEMINI SUMMARY & ADVICE OPTIMIZED) --- */
 function parseAndFillFDText(text, sourceLabel) {
   if (!text || !text.trim()) return;
   const lower = text.toLowerCase();
   const detected = [];
 
+  // 1. Detect Bank
   for (const bank of BANK_DIRECTORY) {
     if (bank.code === "CUSTOM") continue;
     if (bank.keywords.some(kw => lower.includes(kw))) {
@@ -1737,6 +1738,7 @@ function parseAndFillFDText(text, sourceLabel) {
     }
   }
 
+  // Helper: find value on the SAME line after a label (allows optional parenthetical notes like "(INR)" or "(% p.a.)" before colon)
   function sameLineValue(labelRegex) {
     const lines = text.split(/\r?\n/);
     for (const line of lines) {
@@ -1746,7 +1748,8 @@ function parseAndFillFDText(text, sourceLabel) {
     return null;
   }
 
-  const depNumRaw = sameLineValue(/(?:deposit\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\s*[:=\-—|]+\s*([0-9OolI|Ss]{4,18})/i);
+  // 2. Deposit / Receipt Number (handles "Deposit/Receipt number: 10247527339", "Deposit Number : ...", "FD No: ...")
+  const depNumRaw = sameLineValue(/(?:deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|Ss]{4,18})/i);
   if (depNumRaw) {
     const cleanNum = repairNumericToken(depNumRaw).replace(/[^0-9]/g, "");
     if (cleanNum.length >= 4) {
@@ -1757,8 +1760,9 @@ function parseAndFillFDText(text, sourceLabel) {
     document.getElementById("fd-label").value = "Scanned FD";
   }
 
+  // 3. Interest Rate (handles "Interest rate (% p.a.): 7.5%", "Rate Of Interest : 7.75%")
   let rateVal = null;
-  const rateRaw = sameLineValue(/(?:rate\s*of\s*interest|interest\s*rate|roi|rate)\s*[:=\-—|]+\s*([0-9OolI|Ss.,]{2,7})/i);
+  const rateRaw = sameLineValue(/(?:rate\s*of\s*interest|interest\s*rate|roi|rate)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|Ss.,]{1,7})\s*%?/i);
   if (rateRaw) {
     const cleanedR = Number(repairNumericToken(rateRaw).replace(/[^0-9.]/g, ""));
     if (!isNaN(cleanedR) && cleanedR >= 2.0 && cleanedR <= 16.0) rateVal = cleanedR;
@@ -1772,19 +1776,26 @@ function parseAndFillFDText(text, sourceLabel) {
     detected.push(`Rate: ${rateVal.toFixed(2)}%`);
   }
 
+  // 4. Principal / Deposit Amount & Maturity Value (handles "Principal/Deposit amount (INR): INR 15,00,000.00")
   let principalVal = null;
   let maturityVal = null;
 
-  const depAmtRaw = sameLineValue(/(?:deposit\s*(?:amt|amount)|principal\s*(?:amt|amount)?)\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,18})/i);
+  const depAmtRaw = sameLineValue(/(?:principal\s*(?:\/\s*deposit)?\s*(?:amt|amount)?|deposit\s*(?:amt|amount))\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
   if (depAmtRaw) {
-    const p = Number(repairNumericToken(depAmtRaw).replace(/[^0-9.]/g, ""));
-    if (!isNaN(p) && p >= 500 && p <= 1000000000) principalVal = Math.round(p * 100) / 100;
+    const numPart = depAmtRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
+    if (numPart) {
+      const p = Number(repairNumericToken(numPart[1]).replace(/[^0-9.]/g, ""));
+      if (!isNaN(p) && p >= 500 && p <= 1000000000) principalVal = Math.round(p * 100) / 100;
+    }
   }
 
-  const matAmtRaw = sameLineValue(/maturity\s*(?:val(?:ue)?|amt|amount)\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,18})/i);
+  const matAmtRaw = sameLineValue(/maturity\s*(?:val(?:ue)?|amt|amount)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
   if (matAmtRaw) {
-    const mVal = Number(repairNumericToken(matAmtRaw).replace(/[^0-9.]/g, ""));
-    if (!isNaN(mVal) && mVal >= 500 && mVal <= 1000000000) maturityVal = Math.round(mVal * 100) / 100;
+    const numPart = matAmtRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
+    if (numPart) {
+      const mVal = Number(repairNumericToken(numPart[1]).replace(/[^0-9.]/g, ""));
+      if (!isNaN(mVal) && mVal >= 500 && mVal <= 1000000000) maturityVal = Math.round(mVal * 100) / 100;
+    }
   }
 
   if (!principalVal || !maturityVal) {
@@ -1802,19 +1813,23 @@ function parseAndFillFDText(text, sourceLabel) {
     document.getElementById("fd-principal").value = principalVal;
     detected.push(`Principal: ${formatINR(principalVal)}`);
   }
-  if (maturityVal && (!principalVal || maturityVal > principalVal)) {
+  // Only set receipt maturity override when maturity value differs from principal (for payout FDs, maturity value equals principal)
+  if (maturityVal && principalVal && maturityVal > principalVal) {
     document.getElementById("fd-receipt-override").value = maturityVal;
     detected.push(`Maturity Val: ${formatINR(maturityVal)}`);
+  } else {
+    document.getElementById("fd-receipt-override").value = "";
   }
 
+  // 5. Start Date ("Start/Booking date: 22 SEP-2025", "Date Of Deposit : 12-DEC-2026") & Maturity Date
   let startDateVal = null;
   let matDateVal = null;
 
-  const startRaw = sameLineValue(/(?:date\s*of\s*deposit|booking\s*date|start\s*date|deposit\s*date)\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/\.]{6,15})/i);
-  if (startRaw) startDateVal = normalizeExtractedDate(repairNumericToken(startRaw));
+  const startRaw = sameLineValue(/(?:start\s*(?:\/\s*booking)?\s*date|booking\s*date|date\s*of\s*deposit|deposit\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/\.\s]{6,18})/i);
+  if (startRaw) startDateVal = normalizeExtractedDate(startRaw);
 
-  const matRaw = sameLineValue(/(?:date\s*of\s*maturity|maturity\s*date)\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/\.]{6,15})/i);
-  if (matRaw) matDateVal = normalizeExtractedDate(repairNumericToken(matRaw));
+  const matRaw = sameLineValue(/(?:date\s*of\s*maturity|maturity\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/\.\s]{6,18})/i);
+  if (matRaw) matDateVal = normalizeExtractedDate(matRaw);
 
   const uniqueDates = extractDatesFromText(text);
   if (!startDateVal && uniqueDates.length >= 1) startDateVal = uniqueDates[0];
@@ -1826,8 +1841,9 @@ function parseAndFillFDText(text, sourceLabel) {
     detected.push(`Start: ${startDateVal}`);
   }
 
-  const periodRaw = sameLineValue(/(?:period|tenure|term)\s*[:=\-—|]+\s*([0-9OolI|]{1,4}\s*(?:months?|mos?|mths?|days?|dys?|years?|yrs?))/i);
-  const tMatch = (periodRaw && periodRaw.match(/^(\d{1,4})\s*(months?|mos?|mths?|days?|dys?|years?|yrs?)/i))
+  // 6. Tenure ("Tenure: 2 Years (24 months)", "Period : 2 Years", "18 Months")
+  const periodRaw = sameLineValue(/(?:period|tenure|term)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([^\r\n]{2,30})/i);
+  const tMatch = (periodRaw && periodRaw.match(/(\d{1,4})\s*(months?|mos?|mths?|days?|dys?|years?|yrs?)/i))
     || text.match(/\b(\d{1,4})\s*(months?|mos?|mths?|days?|dys?|years?|yrs?)\b/i);
 
   if (tMatch) {
@@ -1855,23 +1871,56 @@ function parseAndFillFDText(text, sourceLabel) {
     }
   }
 
-  if (/non[-\s]?cumulative|quarterly\s*payout|monthly\s*payout|interest\s*payout/i.test(text)) {
+  // 7. Cumulative vs Non-Cumulative (Paid out / Payout) & Payout Frequency (Monthly vs Quarterly)
+  const isNonCumulative = /non[-\s]?cumulative|\bpaid\s*out\b|\bpayout\b|quarterly\s*(?:payout|frequency|interest)|monthly\s*(?:payout|frequency|interest)/i.test(text);
+  const isCumulative = /\bre[-\s]?invest|\bcumulative\b|on\s*maturity\/rollover/i.test(text);
+
+  if (isNonCumulative) {
     document.getElementById("fd-payout-mode").value = "CREDIT_SAVINGS";
     onFDPayoutOrMaturityChange();
-  } else if (/re[-\s]?invest|cumulative|on\s*maturity\/rollover/i.test(text)) {
+
+    if (/monthly\s*(?:payout|frequency|interest|credit)/i.test(text)) {
+      document.getElementById("fd-quarter-strategy").value = "MONTHLY";
+      detected.push("Non-Cumulative (Monthly Payout)");
+    } else if (/quarterly\s*(?:payout|frequency|interest|credit)/i.test(text)) {
+      // Keep bank's quarterly strategy (Calendar Quarter-End vs Booking-Date Quarter)
+      const qLabel = document.getElementById("fd-quarter-strategy").value === "CALENDAR_QUARTER"
+        ? "Calendar Quarterly"
+        : "Booking-Date Quarterly";
+      detected.push(`Non-Cumulative (${qLabel} Payout)`);
+    } else {
+      detected.push("Non-Cumulative (Payout to Savings)");
+    }
+  } else if (isCumulative) {
     document.getElementById("fd-payout-mode").value = "REINVEST";
     onFDPayoutOrMaturityChange();
+    detected.push("Cumulative (Reinvest)");
   }
 
-  if (/auto\s*clos/i.test(text)) {
+  // 8. Maturity Instruction (Auto Closure vs Renew)
+  if (/auto[-\s]?clos/i.test(text)) {
     document.getElementById("fd-maturity-inst").value = "CLOSE_TO_SAVINGS";
     onFDPayoutOrMaturityChange();
+    detected.push("Auto-Close at Maturity");
   } else if (/renew.*principal\s*only|principal\s*only/i.test(text)) {
     document.getElementById("fd-maturity-inst").value = "RENEW_PRINCIPAL";
     onFDPayoutOrMaturityChange();
+    detected.push("Renew Principal Only");
   } else if (/renew|rollover/i.test(text)) {
     document.getElementById("fd-maturity-inst").value = "RENEW_ALL";
     onFDPayoutOrMaturityChange();
+    detected.push("Auto-Renew All");
+  }
+
+  // 9. Auto-match Linked Savings Account if target account digits appear in text (e.g. "10085166270" -> matches "6270")
+  const acctTargetMatch = text.match(/(?:transferred\s*to\s*(?:account|a\/c)?|transfer\s*to|credit\s*to\s*(?:account|a\/c)?)\s*[:=\-]?\s*[X*•]*(\d{4,16})/i);
+  if (acctTargetMatch && acctTargetMatch[1]) {
+    const tail4 = acctTargetMatch[1].slice(-4);
+    const matchingSav = state.savings.find(s => s.name && s.name.includes(tail4));
+    if (matchingSav) {
+      document.getElementById("fd-linked-sav").value = matchingSav.id;
+      detected.push(`Linked A/c: ${matchingSav.name}`);
+    }
   }
 
   updateFDPreview();
