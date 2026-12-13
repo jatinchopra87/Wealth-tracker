@@ -315,6 +315,10 @@
         ⏱️ Demo Sim: OFF
       </button>
 
+      <button class="btn btn-outline" id="gdrive-header-btn" onclick="openModal('gdrive-modal')">
+        ☁️ Drive Sync
+      </button>
+
       <button class="btn btn-outline" onclick="openModal('backup-modal')">
         💾 Backup
       </button>
@@ -331,6 +335,7 @@
   <div id="storage-error-banner" class="banner banner-rose hidden"></div>
   <div id="backup-reminder-banner" class="banner banner-amber hidden"></div>
   <div id="renewal-alert-banner" class="banner banner-blue hidden"></div>
+  <div id="readonly-viewer-banner" class="banner banner-violet hidden" style="background:var(--violet-bg);border-color:var(--violet-border);color:#4c1d95;"></div>
 
   <!-- Collapsible Demo Time-Travel Simulator -->
   <div id="demo-bar" class="demo-bar hidden">
@@ -987,6 +992,91 @@
           <button type="submit" class="btn btn-primary">+ Add Member</button>
         </div>
       </form>
+    </div>
+  </div>
+</div>
+
+
+<!-- GOOGLE DRIVE CLOUD SYNC & READ-ONLY VIEWER MODAL (OPTION A) -->
+<div class="modal-backdrop" id="gdrive-modal">
+  <div class="modal" style="max-width:650px;">
+    <div class="modal-head">
+      <h3>☁️ Google Drive Sync &amp; View-Only Family Sharing</h3>
+      <button class="btn-sm btn-outline" onclick="closeModal('gdrive-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="info-box info-box-blue">
+        <strong>How Multi-Device Sync &amp; Read-Only Sharing Works:</strong><br/>
+        1. Your data saves locally on this device AND mirrors to a file (<code>nidhivault-portfolio.json</code>) in your Google Drive.<br/>
+        2. Open this app on any phone or laptop, sign in with Google, and tap <strong>Pull from Google Drive</strong>.<br/>
+        3. To let family members view (without editing), share that Drive file with them as <strong>Viewer</strong> in Google Drive—they can connect via Google Sign-In or paste the shared link in <strong>Read-Only Viewer Mode</strong>.
+      </div>
+
+      <!-- Active Sync Status Card -->
+      <div class="info-box" id="gdrive-status-card">
+        <div class="flex-between">
+          <div>
+            <strong id="gdrive-conn-label">Status: Not Connected to Google Drive</strong>
+            <div class="text-xs text-muted" id="gdrive-conn-sub">Local storage active • Configure OAuth Client ID below or load a shared Drive file</div>
+          </div>
+          <span class="badge badge-slate" id="gdrive-mode-badge">Local Only</span>
+        </div>
+      </div>
+
+      <!-- Step 1: OAuth Client ID Setup -->
+      <div class="field">
+        <div class="flex-between">
+          <label>Google OAuth 2.0 Web Client ID (One-Time Setup)</label>
+          <button type="button" class="btn-sm btn-outline" onclick="toggleDriveSetupHelp()">Setup Guide</button>
+        </div>
+        <div class="flex-wrap">
+          <input type="text" id="gdrive-client-id" style="flex:1;min-width:220px;" placeholder="1234567890-abcdefg.apps.googleusercontent.com" />
+          <button type="button" class="btn btn-sm btn-primary" onclick="saveDriveClientId()">Save Client ID</button>
+        </div>
+      </div>
+
+      <div id="gdrive-setup-help" class="hidden info-box text-xs">
+        <strong>2-Minute Google Cloud Setup (Free):</strong><br/>
+        1. Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud Console → Credentials ↗</a> and create a project.<br/>
+        2. Enable <strong>Google Drive API</strong> under <em>APIs &amp; Services → Library</em>.<br/>
+        3. Create <strong>OAuth client ID → Web application</strong>, add <code>https://jatinchopra87.github.io</code> under <em>Authorized JavaScript origins</em>, and paste the Client ID above.
+      </div>
+
+      <!-- Step 2: Owner Sign-In & Sync Controls -->
+      <div class="flex-wrap" style="border-top:1px solid var(--border);padding-top:12px;">
+        <button type="button" class="btn btn-blue" id="gdrive-signin-btn" onclick="signInWithGoogleDrive()">🔐 Connect Google Drive</button>
+        <button type="button" class="btn btn-emerald" id="gdrive-push-btn" onclick="pushStateToGoogleDrive(false)" disabled>⬆️ Save / Sync to Drive Now</button>
+        <button type="button" class="btn btn-outline" id="gdrive-pull-btn" onclick="pullStateFromGoogleDrive()" disabled>⬇️ Pull from Drive</button>
+        <button type="button" class="btn btn-outline" id="gdrive-pick-shared-btn" onclick="browseDrivePortfolioFiles()" disabled>📂 Pick Shared File</button>
+      </div>
+
+      <div class="flex-between info-box">
+        <div>
+          <strong>Auto-Sync on Every Change</strong>
+          <div class="text-xs text-muted">Automatically mirrors updates to Google Drive whenever you add or edit an FD, Savings, or Loyalty entry</div>
+        </div>
+        <input type="checkbox" id="gdrive-auto-sync" style="width:18px;height:18px;cursor:pointer;" onchange="toggleDriveAutoSync(this.checked)" />
+      </div>
+
+      <div id="gdrive-picker-list" class="hidden" style="display:flex;flex-direction:column;gap:6px;"></div>
+
+      <!-- Step 3: Read-Only Viewer Mode via Shared Google Drive Link (Zero Setup for Viewers) -->
+      <div style="border-top:1px solid var(--border);padding-top:12px;">
+        <strong style="font-size:13px;">🔒 Read-Only Family Viewer Mode (Open Shared Drive Link)</strong>
+        <div class="text-xs text-muted mt-1">Anyone you share your Drive JSON file with (set to <em>Viewer</em>) can paste its link here or sign in above to view your live dashboard without edit access.</div>
+        <div class="flex-wrap mt-2">
+          <input type="text" id="gdrive-shared-link-input" style="flex:1;min-width:220px;padding:7px 10px;border:1px solid var(--border-strong);border-radius:8px;font-size:12px;" placeholder="Paste shared Google Drive file link..." />
+          <button type="button" class="btn btn-sm btn-violet" onclick="openSharedDriveReadOnlyLink()">👁️ Open Read-Only View</button>
+        </div>
+        <div id="gdrive-exit-readonly-wrap" class="hidden mt-2">
+          <button type="button" class="btn btn-sm btn-amber" onclick="exitReadOnlyViewerMode()">↩️ Exit Read-Only Mode &amp; Return to My Editable Portfolio</button>
+        </div>
+      </div>
+
+      <div class="flex-between" style="border-top:1px solid var(--border);padding-top:10px;">
+        <span class="text-xs text-muted" id="gdrive-last-sync-text">Last Drive sync: Never</span>
+        <button type="button" class="btn btn-outline" onclick="closeModal('gdrive-modal')">Done</button>
+      </div>
     </div>
   </div>
 </div>
@@ -2123,11 +2213,83 @@ function parseAndFillLoyaltyText(text, sourceLabel) {
 
 
 /* ============================================================================
-   4D. BULK MULTI-FILE / MIXED FD & SAVINGS PARSER & BATCH IMPORTER (v13)
+   4D. BULK MULTI-FILE / MIXED FD & SAVINGS PARSER & BATCH IMPORTER (v15)
    ============================================================================ */
 let bulkDraftItems = [];
 let bulkTesseractPromise = null;
 let pdfJsLoaderPromise = null;
+
+function openBulkImportModal() {
+  if (isReadOnlyViewer()) {
+    alert("You are currently viewing a Read-Only shared Google Drive file. Switch back to Your Local / Own Portfolio to add items.");
+    return;
+  }
+  bulkDraftItems = [];
+  document.getElementById("bulk-paste-text").value = "";
+  document.getElementById("bulk-status-wrap").classList.add("hidden");
+  document.getElementById("bulk-drive-wrap").classList.add("hidden");
+  document.getElementById("bulk-preview-section").classList.add("hidden");
+  document.getElementById("bulk-items-container").innerHTML = "";
+  updateBulkCommitButton();
+
+  const defaultMember = state.selectedMemberId !== "ALL" ? state.selectedMemberId : state.members[0].id;
+  populateMemberSelect("bulk-default-member", defaultMember);
+  openModal("bulk-modal");
+}
+
+function buildGeminiBulkPrompt() {
+  return [
+    "Extract EVERY Fixed Deposit and EVERY Savings Account from all attached images/PDFs/files.",
+    "Output each account or FD as its own separate block separated by '---' on a new line.",
+    "For each Fixed Deposit block, include:",
+    "Type: Fixed Deposit",
+    "Bank Name: ...",
+    "Holder Name: ...",
+    "Deposit / Receipt Number: ...",
+    "Principal / Deposit Amount (INR): ...",
+    "Interest Rate (% p.a.): ...",
+    "Start / Booking Date: ...",
+    "Tenure: ...",
+    "Maturity Date: ...",
+    "Maturity Value (INR): ...",
+    "Interest & Maturity Handling: (Paid out Quarterly/Monthly OR Reinvested; Auto Closure OR Auto Renew; Target Account Number if shown)",
+    "",
+    "For each Savings Account block, include:",
+    "Type: Savings Account",
+    "Bank Name: ...",
+    "Holder Name: ...",
+    "Account Number / Last 4 Digits: ...",
+    "Current / Available Balance (INR): ...",
+    "Annual Interest Rate (% p.a.): ..."
+  ].join("\n");
+}
+
+async function copyGeminiBulkPrompt() {
+  const promptText = buildGeminiBulkPrompt();
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(promptText);
+      setBulkStatus("Copied multi-file Gemini prompt! Upload all your FD & Savings images/PDFs in Gemini with this prompt, then paste Gemini's full reply below.");
+      return;
+    }
+  } catch (e) {}
+  setBulkStatus("Prompt ready — upload your files in Gemini and paste the extracted blocks below.");
+}
+
+function redirectToGeminiBulkScanner() {
+  const promptText = buildGeminiBulkPrompt();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(promptText).catch(() => {});
+  }
+  setBulkStatus("Opening Gemini... Attach all your FD & Savings screenshots/PDFs in Gemini, paste the copied prompt, then paste Gemini's reply below.");
+  window.open("https://gemini.google.com/app", "_blank", "noopener");
+}
+
+function setBulkStatus(msg) {
+  const wrap = document.getElementById("bulk-status-wrap");
+  wrap.classList.remove("hidden");
+  document.getElementById("bulk-status-text").textContent = msg;
+}
 
 function toggleBulkDrivePanel() {
   document.getElementById("bulk-drive-wrap").classList.toggle("hidden");
@@ -2138,29 +2300,22 @@ function loadPdfJsLibrary() {
   if (pdfJsLoaderPromise) return pdfJsLoaderPromise;
   pdfJsLoaderPromise = new Promise((resolve, reject) => {
     const s = document.createElement("script");
-    s.src = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.min.mjs";
-    s.type = "module";
-    const inlineHook = document.createElement("script");
-    inlineHook.type = "module";
-    inlineHook.textContent = `
-      import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.min.mjs";
-      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.worker.min.mjs";
-      window.pdfjsLib = pdfjsLib;
-      window.dispatchEvent(new Event("nidhivault-pdfjs-ready"));
-    `;
-    const onReady = () => {
-      window.removeEventListener("nidhivault-pdfjs-ready", onReady);
-      resolve(window.pdfjsLib);
-    };
-    window.addEventListener("nidhivault-pdfjs-ready", onReady);
-    document.head.appendChild(s);
-    document.head.appendChild(inlineHook);
-    setTimeout(() => {
-      if (!window.pdfjsLib) {
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+    s.async = true;
+    s.onload = () => {
+      if (window.pdfjsLib) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        resolve(window.pdfjsLib);
+      } else {
         pdfJsLoaderPromise = null;
-        reject(new Error("Could not load PDF reader library (check connection)."));
+        reject(new Error("PDF reader unavailable"));
       }
-    }, 12000);
+    };
+    s.onerror = () => {
+      pdfJsLoaderPromise = null;
+      reject(new Error("Could not load PDF reader library (check connection)."));
+    };
+    document.head.appendChild(s);
   });
   return pdfJsLoaderPromise;
 }
@@ -2727,9 +2882,374 @@ function commitAllBulkItems() {
 }
 
 /* ============================================================================
-   5. STATE & PERSISTENCE (WITH VALIDATION & STORAGE GUARD)
+   5. STATE, PERSISTENCE & GOOGLE DRIVE SYNC / READ-ONLY VIEWER (v15)
    ============================================================================ */
 const STORAGE_KEY = "nidhivault_state_v2";
+const DRIVE_CFG_KEY = "nidhivault_gdrive_cfg_v1";
+let state = null;
+let readOnlySnapshot = null; // When non-null, dashboard renders this shared Drive portfolio in strict View-Only mode
+let readOnlySourceLabel = "";
+let activeTab = "overview";
+let deferredInstallPrompt = null;
+let storageFailed = false;
+
+let gdriveCfg = {
+  clientId: "",
+  autoSync: true,
+  fileId: "",
+  fileName: "nidhivault-portfolio.json",
+  lastSyncTime: ""
+};
+let gdriveAccessToken = "";
+let gdriveTokenExpiry = 0;
+let gdriveAutoSyncTimer = null;
+
+function loadDriveConfig() {
+  try {
+    const raw = localStorage.getItem(DRIVE_CFG_KEY);
+    if (raw) Object.assign(gdriveCfg, JSON.parse(raw));
+  } catch (e) {}
+}
+
+function saveDriveConfig() {
+  try {
+    localStorage.setItem(DRIVE_CFG_KEY, JSON.stringify(gdriveCfg));
+  } catch (e) {}
+}
+
+function isReadOnlyViewer() {
+  return readOnlySnapshot !== null;
+}
+
+function getActiveState() {
+  return readOnlySnapshot || state;
+}
+
+function toggleDriveSetupHelp() {
+  document.getElementById("gdrive-setup-help").classList.toggle("hidden");
+}
+
+function saveDriveClientId() {
+  const val = (document.getElementById("gdrive-client-id").value || "").trim();
+  gdriveCfg.clientId = val;
+  saveDriveConfig();
+  updateDriveModalUI();
+  alert(val ? "Google OAuth Client ID saved! Tap 'Connect Google Drive' to sign in." : "Client ID cleared.");
+}
+
+function toggleDriveAutoSync(enabled) {
+  gdriveCfg.autoSync = Boolean(enabled);
+  saveDriveConfig();
+}
+
+function loadGisScript() {
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://accounts.google.com/gsi/client";
+    s.async = true;
+    s.defer = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Could not load Google Identity Services script."));
+    document.head.appendChild(s);
+  });
+}
+
+async function signInWithGoogleDrive() {
+  const clientId = (document.getElementById("gdrive-client-id").value || gdriveCfg.clientId || "").trim();
+  if (!clientId) {
+    document.getElementById("gdrive-setup-help").classList.remove("hidden");
+    alert("Please paste your Google OAuth 2.0 Web Client ID first (see Setup Guide).");
+    return;
+  }
+  gdriveCfg.clientId = clientId;
+  saveDriveConfig();
+
+  try {
+    await loadGisScript();
+    const tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly",
+      callback: async (resp) => {
+        if (resp.error) {
+          alert("Google sign-in error: " + resp.error);
+          return;
+        }
+        gdriveAccessToken = resp.access_token;
+        gdriveTokenExpiry = Date.now() + (Number(resp.expires_in || 3500) * 1000);
+        updateDriveModalUI();
+        await findOrInitDrivePortfolioFile();
+      }
+    });
+    tokenClient.requestAccessToken({ prompt: gdriveAccessToken ? "" : "consent" });
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function findOrInitDrivePortfolioFile() {
+  if (!gdriveAccessToken) return;
+  try {
+    const q = encodeURIComponent("name = 'nidhivault-portfolio.json' and trashed = false");
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime,capabilities(canEdit))`, {
+      headers: { Authorization: `Bearer ${gdriveAccessToken}` }
+    });
+    const data = await res.json();
+    const files = data.files || [];
+    if (files.length > 0) {
+      gdriveCfg.fileId = files[0].id;
+      gdriveCfg.fileName = files[0].name;
+      saveDriveConfig();
+      updateDriveModalUI();
+      if (confirm(`Found existing "${files[0].name}" in your Google Drive (modified ${files[0].modifiedTime?.slice(0, 10) || "recently"}). Pull Drive data into this device now? (Cancel to overwrite Drive with this device's data)`)) {
+        await pullStateFromGoogleDrive();
+      } else {
+        await pushStateToGoogleDrive(false);
+      }
+    } else {
+      await pushStateToGoogleDrive(false);
+    }
+  } catch (err) {
+    console.error("Drive lookup error:", err);
+  }
+}
+
+async function pushStateToGoogleDrive(silent) {
+  if (isReadOnlyViewer()) {
+    if (!silent) alert("Cannot save changes while viewing a Read-Only shared portfolio.");
+    return;
+  }
+  if (!gdriveAccessToken || Date.now() > gdriveTokenExpiry) {
+    if (!silent) alert("Please connect / reconnect your Google Drive session first.");
+    return;
+  }
+
+  try {
+    const metadata = {
+      name: gdriveCfg.fileName || "nidhivault-portfolio.json",
+      mimeType: "application/json"
+    };
+    const boundary = "nidhivault_boundary_" + Date.now();
+    const body =
+      `--${boundary}
+Content-Type: application/json; charset=UTF-8
+
+${JSON.stringify(metadata)}
+` +
+      `--${boundary}
+Content-Type: application/json
+
+${JSON.stringify(state, null, 2)}
+` +
+      `--${boundary}--`;
+
+    const url = gdriveCfg.fileId
+      ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(gdriveCfg.fileId)}?uploadType=multipart&fields=id,name,modifiedTime`
+      : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime`;
+
+    const res = await fetch(url, {
+      method: gdriveCfg.fileId ? "PATCH" : "POST",
+      headers: {
+        Authorization: `Bearer ${gdriveAccessToken}`,
+        "Content-Type": `multipart/related; boundary=${boundary}`
+      },
+      body
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const savedFile = await res.json();
+    gdriveCfg.fileId = savedFile.id;
+    gdriveCfg.lastSyncTime = new Date().toLocaleString();
+    saveDriveConfig();
+    updateDriveModalUI();
+    if (!silent) alert("Synced portfolio to Google Drive (" + gdriveCfg.fileName + ")!");
+  } catch (err) {
+    if (!silent) alert("Google Drive upload failed: " + err.message);
+  }
+}
+
+async function pullStateFromGoogleDrive(specificFileId, forceReadOnly) {
+  if (!gdriveAccessToken || Date.now() > gdriveTokenExpiry) {
+    alert("Please connect your Google Drive account first.");
+    return;
+  }
+  const targetId = specificFileId || gdriveCfg.fileId;
+  if (!targetId) {
+    alert("No Drive portfolio file selected yet.");
+    return;
+  }
+
+  try {
+    const metaRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(targetId)}?fields=id,name,capabilities(canEdit),owners(displayName)`, {
+      headers: { Authorization: `Bearer ${gdriveAccessToken}` }
+    });
+    const meta = await metaRes.json();
+    const canEdit = meta?.capabilities?.canEdit !== false && !forceReadOnly;
+
+    const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(targetId)}?alt=media`, {
+      headers: { Authorization: `Bearer ${gdriveAccessToken}` }
+    });
+    if (!fileRes.ok) throw new Error(`HTTP ${fileRes.status}`);
+    const parsed = await fileRes.json();
+    const err = validateImportedState(parsed);
+    if (err) {
+      alert("Drive file validation error: " + err);
+      return;
+    }
+
+    if (!canEdit) {
+      // Strict Read-Only Viewer Mode!
+      readOnlySnapshot = Object.assign(defaultState(), parsed);
+      readOnlySourceLabel = `${meta.name || "Shared Portfolio"}${meta.owners?.[0]?.displayName ? " (Owner: " + meta.owners[0].displayName + ")" : ""}`;
+      updateDriveModalUI();
+      closeModal("gdrive-modal");
+      renderAll();
+      alert("Opened in Read-Only Viewer Mode. You can inspect all balances, FDs, and points, but edits are disabled.");
+      return;
+    }
+
+    readOnlySnapshot = null;
+    readOnlySourceLabel = "";
+    state = Object.assign(defaultState(), parsed);
+    gdriveCfg.fileId = targetId;
+    gdriveCfg.fileName = meta.name || gdriveCfg.fileName;
+    gdriveCfg.lastSyncTime = new Date().toLocaleString();
+    saveDriveConfig();
+    saveState(true);
+    updateDriveModalUI();
+    closeModal("gdrive-modal");
+    renderAll();
+    alert("Loaded latest portfolio from Google Drive!");
+  } catch (err) {
+    alert("Could not load file from Google Drive: " + err.message);
+  }
+}
+
+async function browseDrivePortfolioFiles() {
+  if (!gdriveAccessToken || Date.now() > gdriveTokenExpiry) {
+    alert("Connect your Google Drive account first.");
+    return;
+  }
+  const listEl = document.getElementById("gdrive-picker-list");
+  listEl.classList.remove("hidden");
+  listEl.innerHTML = `<div class="text-xs text-muted">Searching your Drive &amp; Shared-with-me JSON files...</div>`;
+
+  try {
+    const q = encodeURIComponent("mimeType = 'application/json' and trashed = false");
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=15&fields=files(id,name,modifiedTime,capabilities(canEdit),owners(displayName))`, {
+      headers: { Authorization: `Bearer ${gdriveAccessToken}` }
+    });
+    const data = await res.json();
+    const files = data.files || [];
+    if (!files.length) {
+      listEl.innerHTML = `<div class="text-xs text-muted">No JSON portfolio files found in your Drive or Shared-with-me.</div>`;
+      return;
+    }
+    listEl.innerHTML = files.map(f => {
+      const editable = f.capabilities?.canEdit !== false;
+      const owner = f.owners?.[0]?.displayName || "You";
+      return `
+        <div class="flex-between info-box" style="padding:8px 10px;">
+          <div>
+            <strong>${esc(f.name)}</strong>
+            <span class="badge ${editable ? "badge-emerald" : "badge-violet"}" style="margin-left:5px;">${editable ? "Editable" : "Read-Only Shared"}</span>
+            <div class="text-xs text-muted">Owner: ${esc(owner)} • Updated: ${esc((f.modifiedTime || "").slice(0, 10))}</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-primary" onclick="pullStateFromGoogleDrive('${esc(f.id)}', ${!editable})">Open</button>
+        </div>
+      `;
+    }).join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="text-xs" style="color:var(--rose);">Error listing Drive files: ${esc(err.message)}</div>`;
+  }
+}
+
+async function openSharedDriveReadOnlyLink() {
+  const linkVal = (document.getElementById("gdrive-shared-link-input").value || "").trim();
+  const fileId = extractGoogleDriveFileId(linkVal);
+  if (!fileId) {
+    alert("Please paste a valid Google Drive file share link.");
+    return;
+  }
+
+  // If signed in with Google Drive, fetch via authenticated Drive API (works for private files shared with the viewer's Google account!)
+  if (gdriveAccessToken && Date.now() < gdriveTokenExpiry) {
+    await pullStateFromGoogleDrive(fileId, true);
+    return;
+  }
+
+  // Otherwise try public link download in Read-Only mode
+  try {
+    const dlUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
+    const res = await fetch(dlUrl);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const parsed = await res.json();
+    const err = validateImportedState(parsed);
+    if (err) throw new Error(err);
+
+    readOnlySnapshot = Object.assign(defaultState(), parsed);
+    readOnlySourceLabel = "Shared Google Drive File (View-Only)";
+    updateDriveModalUI();
+    closeModal("gdrive-modal");
+    renderAll();
+    alert("Opened shared portfolio in Read-Only Viewer Mode.");
+  } catch (err) {
+    alert("Could not open link directly (" + err.message + "). If the file is shared privately with your Google account, sign in with 'Connect Google Drive' above first, then open it.");
+  }
+}
+
+function exitReadOnlyViewerMode() {
+  readOnlySnapshot = null;
+  readOnlySourceLabel = "";
+  updateDriveModalUI();
+  renderAll();
+}
+
+function updateDriveModalUI() {
+  const clientInput = document.getElementById("gdrive-client-id");
+  if (clientInput && !clientInput.value && gdriveCfg.clientId) {
+    clientInput.value = gdriveCfg.clientId;
+  }
+  const autoBox = document.getElementById("gdrive-auto-sync");
+  if (autoBox) autoBox.checked = Boolean(gdriveCfg.autoSync);
+
+  const connected = Boolean(gdriveAccessToken && Date.now() < gdriveTokenExpiry);
+  const pushBtn = document.getElementById("gdrive-push-btn");
+  const pullBtn = document.getElementById("gdrive-pull-btn");
+  const pickBtn = document.getElementById("gdrive-pick-shared-btn");
+  if (pushBtn) pushBtn.disabled = !connected || isReadOnlyViewer();
+  if (pullBtn) pullBtn.disabled = !connected;
+  if (pickBtn) pickBtn.disabled = !connected;
+
+  const badge = document.getElementById("gdrive-mode-badge");
+  const label = document.getElementById("gdrive-conn-label");
+  const sub = document.getElementById("gdrive-conn-sub");
+  const headerBtn = document.getElementById("gdrive-header-btn");
+
+  if (isReadOnlyViewer()) {
+    if (badge) { badge.className = "badge badge-violet"; badge.textContent = "Read-Only Viewer"; }
+    if (label) label.textContent = "Viewing Shared Portfolio (Read-Only)";
+    if (sub) sub.textContent = readOnlySourceLabel;
+    if (headerBtn) headerBtn.textContent = "🔒 View-Only";
+    document.getElementById("gdrive-exit-readonly-wrap")?.classList.remove("hidden");
+  } else if (connected) {
+    if (badge) { badge.className = "badge badge-emerald"; badge.textContent = "Drive Connected"; }
+    if (label) label.textContent = `Connected: ${gdriveCfg.fileName}`;
+    if (sub) sub.textContent = gdriveCfg.autoSync ? "Auto-syncing changes to Google Drive & Local Storage" : "Manual sync enabled";
+    if (headerBtn) headerBtn.textContent = "☁️ Drive: ON";
+    document.getElementById("gdrive-exit-readonly-wrap")?.classList.add("hidden");
+  } else {
+    if (badge) { badge.className = "badge badge-slate"; badge.textContent = "Local Only"; }
+    if (label) label.textContent = "Status: Not Connected to Google Drive";
+    if (sub) sub.textContent = "Local storage active • Connect Drive for multi-device sync & sharing";
+    if (headerBtn) headerBtn.textContent = "☁️ Drive Sync";
+    document.getElementById("gdrive-exit-readonly-wrap")?.classList.add("hidden");
+  }
+
+  const syncTxt = document.getElementById("gdrive-last-sync-text");
+  if (syncTxt) syncTxt.textContent = `Last Drive sync: ${gdriveCfg.lastSyncTime || "Never"}`;
+}
+
+const STORAGE_KEY_ORIG = "nidhivault_state_v2";
 let state = null;
 let activeTab = "overview";
 let deferredInstallPrompt = null;
@@ -2773,7 +3293,11 @@ function validateImportedState(obj) {
   return null;
 }
 
-function saveState() {
+function saveState(skipDriveSync) {
+  if (isReadOnlyViewer()) {
+    updateStorageBanners();
+    return;
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     storageFailed = false;
@@ -2782,6 +3306,11 @@ function saveState() {
     console.error("NidhiVault storage error:", err);
   }
   updateStorageBanners();
+
+  if (!skipDriveSync && gdriveCfg.autoSync && gdriveAccessToken && Date.now() < gdriveTokenExpiry) {
+    clearTimeout(gdriveAutoSyncTimer);
+    gdriveAutoSyncTimer = setTimeout(() => pushStateToGoogleDrive(true), 1500);
+  }
 }
 
 function loadState() {
@@ -3136,13 +3665,15 @@ function formatINR(num) {
 }
 
 function getMemberName(id) {
-  const m = state.members.find(x => x.id === id);
+  const cur = getActiveState();
+  const m = cur.members.find(x => x.id === id);
   return m ? m.name : "Member";
 }
 
 function filteredByMember(list) {
-  if (state.selectedMemberId === "ALL") return list;
-  return list.filter(item => item.memberId === state.selectedMemberId);
+  const cur = getActiveState();
+  if (cur.selectedMemberId === "ALL") return list;
+  return list.filter(item => item.memberId === cur.selectedMemberId);
 }
 
 /* ============================================================================
@@ -3990,27 +4521,40 @@ function updateStorageBanners() {
   } else {
     renEl.classList.add("hidden");
   }
+
+  const roEl = document.getElementById("readonly-viewer-banner");
+  if (roEl) {
+    if (isReadOnlyViewer()) {
+      roEl.classList.remove("hidden");
+      roEl.innerHTML = `<span>🔒 <strong>Read-Only Shared View (${esc(readOnlySourceLabel)}):</strong> You have view-only permission. Edits are disabled.</span>
+        <button class="btn btn-sm btn-outline" onclick="exitReadOnlyViewerMode()">Exit Read-Only View</button>`;
+    } else {
+      roEl.classList.add("hidden");
+    }
+  }
 }
 
 function renderAll() {
+  const cur = getActiveState();
   updateStorageBanners();
+  updateDriveModalUI();
 
   document.getElementById("header-date-label").textContent =
-    `${state.demoMode ? "🧪 Simulated Date:" : "Synced Today:"} ${state.trackerDate}`;
+    `${cur.demoMode ? "🧪 Simulated Date:" : "Synced Today:"} ${cur.trackerDate}`;
   const demoBtn = document.getElementById("demo-toggle-btn");
-  demoBtn.textContent = state.demoMode ? "🧪 Demo Sim: ON" : "⏱️ Demo Sim: OFF";
-  demoBtn.classList.toggle("btn-amber", state.demoMode);
-  document.getElementById("demo-bar").classList.toggle("hidden", !state.demoMode);
-  document.getElementById("demo-custom-date").value = state.trackerDate;
+  demoBtn.textContent = cur.demoMode ? "🧪 Demo Sim: ON" : "⏱️ Demo Sim: OFF";
+  demoBtn.classList.toggle("btn-amber", cur.demoMode);
+  document.getElementById("demo-bar").classList.toggle("hidden", !cur.demoMode);
+  document.getElementById("demo-custom-date").value = cur.trackerDate;
 
   const famSel = document.getElementById("family-filter");
-  famSel.innerHTML = `<option value="ALL">All Family (${state.members.length})</option>` +
-    state.members.map(m => `<option value="${esc(m.id)}" ${m.id === state.selectedMemberId ? "selected" : ""}>${esc(m.name)} (${esc(m.relation)})</option>`).join("");
+  famSel.innerHTML = `<option value="ALL">All Family (${cur.members.length})</option>` +
+    cur.members.map(m => `<option value="${esc(m.id)}" ${m.id === cur.selectedMemberId ? "selected" : ""}>${esc(m.name)} (${esc(m.relation)})</option>`).join("");
 
-  const savList = filteredByMember(state.savings);
-  const fdList = filteredByMember(state.fds);
-  const loyList = filteredByMember(state.loyalty);
-  const ledList = filteredByMember(state.ledger);
+  const savList = filteredByMember(cur.savings);
+  const fdList = filteredByMember(cur.fds);
+  const loyList = filteredByMember(cur.loyalty);
+  const ledList = filteredByMember(cur.ledger);
 
   const totalSavings = savList.reduce((s, x) => s + Number(x.balance || 0), 0);
   const activeFDs = fdList.filter(f => f.status === "ACTIVE");
@@ -4118,10 +4662,11 @@ function renderOverview(savList, activeFDs, loyList, totalSavings, totalFDVal, t
   }
 
   const famGrid = document.getElementById("family-breakdown-grid");
-  famGrid.innerHTML = state.members.map(m => {
-    const mSav = state.savings.filter(s => s.memberId === m.id).reduce((s, x) => s + x.balance, 0);
-    const mFD = state.fds.filter(f => f.memberId === m.id && f.status === "ACTIVE").reduce((s, x) => s + x.currentValue, 0);
-    const mPtsINR = state.loyalty.filter(l => l.memberId === m.id).reduce((s, w) => {
+  const cur = getActiveState();
+  famGrid.innerHTML = cur.members.map(m => {
+    const mSav = cur.savings.filter(s => s.memberId === m.id).reduce((s, x) => s + x.balance, 0);
+    const mFD = cur.fds.filter(f => f.memberId === m.id && f.status === "ACTIVE").reduce((s, x) => s + x.currentValue, 0);
+    const mPtsINR = cur.loyalty.filter(l => l.memberId === m.id).reduce((s, w) => {
       const pts = (w.batches || []).reduce((acc, b) => acc + (b.expired ? 0 : b.points), 0);
       return s + pts * w.inrPerPoint;
     }, 0);
@@ -4416,6 +4961,7 @@ async function triggerNativeInstall() {
 }
 
 // Boot
+loadDriveConfig();
 setupPWA();
 loadState();
 renderAll();
