@@ -3030,18 +3030,17 @@ async function pushStateToGoogleDrive(silent) {
       mimeType: "application/json"
     };
     const boundary = "nidhivault_boundary_" + Date.now();
-    const body =
-      `--${boundary}
-Content-Type: application/json; charset=UTF-8
-
-${JSON.stringify(metadata)}
-` +
-      `--${boundary}
-Content-Type: application/json
-
-${JSON.stringify(state, null, 2)}
-` +
-      `--${boundary}--`;
+    const body = [
+      "--" + boundary,
+      "Content-Type: application/json; charset=UTF-8",
+      "",
+      JSON.stringify(metadata),
+      "--" + boundary,
+      "Content-Type: application/json",
+      "",
+      JSON.stringify(state, null, 2),
+      "--" + boundary + "--"
+    ].join("\r\n");
 
     const url = gdriveCfg.fileId
       ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(gdriveCfg.fileId)}?uploadType=multipart&fields=id,name,modifiedTime`
@@ -3249,11 +3248,6 @@ function updateDriveModalUI() {
   if (syncTxt) syncTxt.textContent = `Last Drive sync: ${gdriveCfg.lastSyncTime || "Never"}`;
 }
 
-const STORAGE_KEY_ORIG = "nidhivault_state_v2";
-let state = null;
-let activeTab = "overview";
-let deferredInstallPrompt = null;
-let storageFailed = false;
 
 function defaultState() {
   const today = getTodayISO();
@@ -3690,14 +3684,15 @@ function switchTab(tabName) {
 }
 
 function setSelectedMember(memberId) {
-  state.selectedMemberId = memberId;
-  saveState();
+  getActiveState().selectedMemberId = memberId;
+  if (!isReadOnlyViewer()) saveState();
   renderAll();
 }
 
 function toggleIncludePointsInNW() {
-  state.includePointsInNetWorth = !state.includePointsInNetWorth;
-  saveState();
+  const cur = getActiveState();
+  cur.includePointsInNetWorth = !cur.includePointsInNetWorth;
+  if (!isReadOnlyViewer()) saveState();
   renderAll();
 }
 
@@ -3738,6 +3733,10 @@ function resetToToday() {
 }
 
 function accrueFDUpToToday(fdId) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   const fd = state.fds.find(x => x.id === fdId);
   if (!fd || fd.status === "CLOSED") return;
   const target = state.trackerDate < fd.maturityDate ? state.trackerDate : fd.maturityDate;
@@ -3765,6 +3764,10 @@ function accrueFDUpToToday(fdId) {
 }
 
 function accrueSavingsUpToToday(savId) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   const sav = state.savings.find(x => x.id === savId);
   if (!sav || state.trackerDate <= sav.lastCreditedDate) return;
   const interest = calcDayCountInterest(sav.balance, sav.rate, sav.lastCreditedDate, state.trackerDate);
@@ -3820,6 +3823,10 @@ function populateBankSelect(selectId, selectedCode) {
 
 /* --- SAVINGS CRUD --- */
 function openSavingsModal(editId, highlightScan) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   const existing = editId ? state.savings.find(s => s.id === editId) : null;
   document.getElementById("savings-modal-title").textContent = existing ? "Edit Savings Account" : "Add Savings Account";
   document.getElementById("sav-id").value = existing ? existing.id : "";
@@ -3884,6 +3891,10 @@ function saveSavingsAccount(e) {
 }
 
 function deleteSavingsAccount(id) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   const linkedFDs = state.fds.filter(f => f.linkedSavingsId === id && f.status === "ACTIVE");
   if (linkedFDs.length > 0) {
     alert(`Cannot delete this savings account because ${linkedFDs.length} active FD(s) are linked to it. Reassign those FDs first.`);
@@ -3897,6 +3908,10 @@ function deleteSavingsAccount(id) {
 
 /* --- FIXED DEPOSIT CRUD --- */
 function openFDModal(editId, highlightScan) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   const existing = editId ? state.fds.find(f => f.id === editId) : null;
   document.getElementById("fd-modal-title").textContent = existing ? "Edit Fixed Deposit" : "Add Fixed Deposit (FD)";
   document.getElementById("fd-id").value = existing ? existing.id : "";
@@ -4107,6 +4122,10 @@ function saveFixedDeposit(e) {
 }
 
 function deleteFD(id) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   if (!confirm("Delete this Fixed Deposit record?")) return;
   state.fds = state.fds.filter(f => f.id !== id);
   saveState();
@@ -4141,6 +4160,10 @@ function populateLoyaltyTiers(prog, selectedTierId) {
 }
 
 function openLoyaltyModal(editId, highlightScan) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   const existing = editId ? state.loyalty.find(l => l.id === editId) : null;
   document.getElementById("loyalty-modal-title").textContent = existing ? "Edit Loyalty Wallet" : "Add Loyalty Points / Miles Wallet";
   document.getElementById("loy-id").value = existing ? existing.id : "";
@@ -4279,6 +4302,10 @@ function redeemFIFOBatches(wallet, pointsToRedeem) {
 }
 
 function openLoyaltyTxModal(walletId) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   const wallet = state.loyalty.find(l => l.id === walletId);
   if (!wallet) return;
   document.getElementById("loy-tx-wallet-id").value = wallet.id;
@@ -4334,6 +4361,10 @@ function submitLoyaltyTx(e) {
 }
 
 function deleteLoyaltyWallet(id) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   if (!confirm("Delete this loyalty wallet?")) return;
   state.loyalty = state.loyalty.filter(l => l.id !== id);
   saveState();
@@ -4356,6 +4387,10 @@ function renderFamilyMembersModalList() {
 }
 
 function addFamilyMember(e) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   e.preventDefault();
   const name = document.getElementById("fam-new-name").value.trim();
   const relation = document.getElementById("fam-new-rel").value.trim();
@@ -4373,6 +4408,10 @@ function addFamilyMember(e) {
 }
 
 function removeFamilyMember(id) {
+  if (isReadOnlyViewer()) {
+    alert("Read-Only Shared View: edits are disabled. Exit Read-Only View under Drive Sync to make changes.");
+    return;
+  }
   if (state.members.length <= 1) return;
   const hasAssets = state.savings.some(s => s.memberId === id) ||
     state.fds.some(f => f.memberId === id) ||
@@ -4571,14 +4610,14 @@ function renderAll() {
   }
 
   const financialNW = totalSavings + totalFDVal;
-  const displayedNW = state.includePointsInNetWorth ? (financialNW + totalLoyaltyINR) : financialNW;
+  const displayedNW = cur.includePointsInNetWorth ? (financialNW + totalLoyaltyINR) : financialNW;
 
-  document.getElementById("nw-label").textContent = state.includePointsInNetWorth
+  document.getElementById("nw-label").textContent = cur.includePointsInNetWorth
     ? "Total Wealth (Incl. Points)"
     : "Financial Net Worth";
-  document.getElementById("toggle-pts-nw").textContent = state.includePointsInNetWorth ? "+Pts: ON" : "+Pts: OFF";
+  document.getElementById("toggle-pts-nw").textContent = cur.includePointsInNetWorth ? "+Pts: ON" : "+Pts: OFF";
   document.getElementById("kpi-net-worth").textContent = formatINR(displayedNW);
-  document.getElementById("kpi-nw-sub").textContent = state.includePointsInNetWorth
+  document.getElementById("kpi-nw-sub").textContent = cur.includePointsInNetWorth
     ? `Cash & FDs: ${formatINR(financialNW)} + Points: ${formatINR(totalLoyaltyINR)}`
     : `Savings + Active FDs (Points tracked separately)`;
 
@@ -4704,9 +4743,9 @@ function renderFDs(fdList) {
   }
 
   container.innerHTML = fdList.map(fd => {
-    const linkedSav = state.savings.find(s => s.id === fd.linkedSavingsId);
-    const daysToMat = daysBetween(state.trackerDate, fd.maturityDate);
-    const pendingDays = fd.status === "ACTIVE" ? Math.max(0, daysBetween(fd.lastCreditedDate, Math.min(state.trackerDate, fd.maturityDate))) : 0;
+    const linkedSav = getActiveState().savings.find(s => s.id === fd.linkedSavingsId);
+    const daysToMat = daysBetween(getActiveState().trackerDate, fd.maturityDate);
+    const pendingDays = fd.status === "ACTIVE" ? Math.max(0, daysBetween(fd.lastCreditedDate, Math.min(getActiveState().trackerDate, fd.maturityDate))) : 0;
     const stratLabel = fd.quarterStrategy === "CALENDAR_QUARTER" ? "Calendar Quarter-End"
       : fd.quarterStrategy === "BOOKING_ANNIVERSARY" ? "Booking-Date Quarter"
       : fd.quarterStrategy === "MONTHLY" ? "Monthly" : "At Maturity";
@@ -4771,7 +4810,7 @@ function renderSavings(savList) {
   }
 
   container.innerHTML = savList.map(sav => {
-    const pendingDays = Math.max(0, daysBetween(sav.lastCreditedDate, state.trackerDate));
+    const pendingDays = Math.max(0, daysBetween(sav.lastCreditedDate, getActiveState().trackerDate));
     return `
       <div class="card">
         <div class="flex-between">
@@ -4825,7 +4864,7 @@ function renderLoyalty(loyList) {
     const activePts = activeBatches.reduce((s, b) => s + b.points, 0);
     const estINR = activePts * Number(w.inrPerPoint || 0);
     const earliestExpiry = activeBatches.map(b => b.expiryDate).filter(Boolean).sort()[0] || null;
-    const daysToExp = earliestExpiry ? daysBetween(state.trackerDate, earliestExpiry) : null;
+    const daysToExp = earliestExpiry ? daysBetween(getActiveState().trackerDate, earliestExpiry) : null;
 
     return `
       <div class="card">
