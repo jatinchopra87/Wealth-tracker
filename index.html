@@ -522,6 +522,11 @@
             🖼️ Gallery / Files / Drive
             <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleSmartImageScan(event, 'sav')" />
           </label>
+          <select id="sav-ocr-preset" class="btn-sm btn-outline" style="padding:4px 8px;" title="Image cleanup mode for OCR">
+            <option value="AUTO">Filter: Auto (Best for screens)</option>
+            <option value="SHARP_BW">Filter: Crisp B&amp;W (Small text)</option>
+            <option value="DARK_INVERT">Filter: Dark Theme Invert</option>
+          </select>
         </div>
 
         <div id="sav-paste-wrap" class="hidden mt-2">
@@ -628,6 +633,11 @@
             🖼️ Gallery / Files / Drive
             <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleSmartImageScan(event, 'fd')" />
           </label>
+          <select id="fd-ocr-preset" class="btn-sm btn-outline" style="padding:4px 8px;" title="Image cleanup mode for OCR">
+            <option value="AUTO">Filter: Auto (Best for screens)</option>
+            <option value="SHARP_BW">Filter: Crisp B&amp;W (Small text)</option>
+            <option value="DARK_INVERT">Filter: Dark Theme Invert</option>
+          </select>
         </div>
 
         <div id="fd-paste-wrap" class="hidden mt-2">
@@ -801,6 +811,11 @@
             🖼️ Gallery / Files / Drive
             <input type="file" accept="image/*,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleSmartImageScan(event, 'loy')" />
           </label>
+          <select id="loy-ocr-preset" class="btn-sm btn-outline" style="padding:4px 8px;" title="Image cleanup mode for OCR">
+            <option value="AUTO">Filter: Auto (Best for screens)</option>
+            <option value="SHARP_BW">Filter: Crisp B&amp;W (Small text)</option>
+            <option value="DARK_INVERT">Filter: Dark Theme Invert</option>
+          </select>
         </div>
 
         <div id="loy-paste-wrap" class="hidden mt-2">
@@ -1571,7 +1586,7 @@ function nextFDPayoutBoundary(fd, cursorISO) {
 }
 
 /* ============================================================================
-   4. SHARED CAMERA SCAN, GALLERY / FILES / DRIVE OCR & SMART PARSERS
+   4. UPGRADED OCR PREPROCESSING & INDIAN BANKING / LOYALTY TEXT PARSERS
    ============================================================================ */
 let tesseractLoaderPromise = null;
 
@@ -1612,7 +1627,48 @@ function loadTesseractLibrary() {
   return tesseractLoaderPromise;
 }
 
+/**
+ * Computes Otsu's optimal threshold on a grayscale luminance array (0..255)
+ */
+function computeOtsuThreshold(grayArr) {
+  const hist = new Array(256).fill(0);
+  for (let i = 0; i < grayArr.length; i++) {
+    hist[Math.min(255, Math.max(0, grayArr[i] | 0))]++;
+  }
+  const total = grayArr.length;
+  let sumAll = 0;
+  for (let t = 0; t < 256; t++) sumAll += t * hist[t];
+
+  let sumBg = 0;
+  let weightBg = 0;
+  let maxVar = -1;
+  let bestThresh = 140;
+
+  for (let t = 0; t < 256; t++) {
+    weightBg += hist[t];
+    if (weightBg === 0) continue;
+    const weightFg = total - weightBg;
+    if (weightFg === 0) break;
+    sumBg += t * hist[t];
+    const meanBg = sumBg / weightBg;
+    const meanFg = (sumAll - sumBg) / weightFg;
+    const betweenVar = weightBg * weightFg * (meanBg - meanFg) * (meanBg - meanFg);
+    if (betweenVar > maxVar) {
+      maxVar = betweenVar;
+      bestThresh = t;
+    }
+  }
+  return bestThresh;
+}
+
+/**
+ * Upscales small crops for crisp character strokes, detects dark screens,
+ * and applies Otsu thresholding or high-contrast luminance enhancement.
+ */
 function preprocessImageForOCR(file, prefix) {
+  const presetEl = document.getElementById(`${prefix}-ocr-preset`);
+  const preset = presetEl ? presetEl.value : "AUTO";
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Unable to read selected image file."));
@@ -1624,32 +1680,68 @@ function preprocessImageForOCR(file, prefix) {
         thumbEl.src = reader.result;
         thumbEl.classList.remove("hidden");
 
-        const maxDim = 1800;
+        // Upscale small screenshots (< 1200px) up to 2x so small banking fonts get clean edges;
+        // cap huge camera photos at 2200px so OCR stays fast on mobile CPUs.
         let w = img.width;
         let h = img.height;
-        if (w > maxDim || h > maxDim) {
-          const scale = maxDim / Math.max(w, h);
+        const maxSide = Math.max(w, h);
+        if (maxSide < 1200) {
+          const scale = Math.min(2.2, 1600 / Math.max(1, maxSide));
+          w = Math.round(w * scale);
+          h = Math.round(h * scale);
+        } else if (maxSide > 2200) {
+          const scale = 2200 / maxSide;
           w = Math.round(w * scale);
           h = Math.round(h * scale);
         }
+
         const canvas = document.createElement("canvas");
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext("2d");
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
         ctx.drawImage(img, 0, 0, w, h);
 
         try {
           const imgData = ctx.getImageData(0, 0, w, h);
           const d = imgData.data;
-          const contrast = 1.25;
-          const intercept = 128 * (1 - contrast);
-          for (let i = 0; i < d.length; i += 4) {
-            const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-            const adj = Math.min(255, Math.max(0, lum * contrast + intercept));
-            d[i] = d[i + 1] = d[i + 2] = adj;
+          const gray = new Uint8Array(w * h);
+
+          let meanLum = 0;
+          for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+            const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+            gray[p] = lum;
+            meanLum += lum;
+          }
+          meanLum /= Math.max(1, gray.length);
+
+          const shouldInvert = preset === "DARK_INVERT" || (preset === "AUTO" && meanLum < 95);
+          if (shouldInvert) {
+            for (let p = 0; p < gray.length; p++) {
+              gray[p] = 255 - gray[p];
+            }
+          }
+
+          if (preset === "SHARP_BW") {
+            const thresh = computeOtsuThreshold(gray);
+            for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+              const v = gray[p] >= thresh ? 255 : 0;
+              d[i] = d[i + 1] = d[i + 2] = v;
+            }
+          } else {
+            // Stretch contrast around mean/median to suppress faded screen glow & glare
+            const thresh = computeOtsuThreshold(gray);
+            const gain = 1.45;
+            for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+              const stretched = (gray[p] - thresh) * gain + 145;
+              const v = Math.min(255, Math.max(0, stretched));
+              d[i] = d[i + 1] = d[i + 2] = v;
+            }
           }
           ctx.putImageData(imgData, 0, 0);
         } catch (e) {}
+
         resolve(canvas);
       };
       img.src = reader.result;
@@ -1664,16 +1756,18 @@ async function handleSmartImageScan(event, prefix) {
   if (!file) return;
 
   try {
-    setScanProgress(prefix, "Enhancing image contrast...", 12);
+    setScanProgress(prefix, "Enhancing image for text clarity...", 12);
     const processedCanvas = await preprocessImageForOCR(file, prefix);
 
     setScanProgress(prefix, "Loading on-device OCR reader...", 25);
     const Tesseract = await loadTesseractLibrary();
 
+    // PSM 6 assumes a single uniform block of text (better for tables/cards than full-page auto layout)
     const result = await Tesseract.recognize(processedCanvas, "eng", {
+      tessedit_pageseg_mode: "6",
       logger: m => {
         if (m.status === "recognizing text" && typeof m.progress === "number") {
-          setScanProgress(prefix, "Reading text & numbers...", 30 + m.progress * 65);
+          setScanProgress(prefix, "Recognizing characters & numbers...", 30 + m.progress * 65);
         }
       }
     });
@@ -1683,7 +1777,7 @@ async function handleSmartImageScan(event, prefix) {
     document.getElementById(`${prefix}-ocr-raw-text`).value = rawText;
 
     if (!rawText) {
-      setScanProgress(prefix, "No readable text detected — try moving closer or reducing screen glare.", 100);
+      setScanProgress(prefix, "No readable text found — crop closer to the numbers or use 'Paste Text'.", 100);
       return;
     }
 
@@ -1696,6 +1790,18 @@ async function handleSmartImageScan(event, prefix) {
   }
 }
 
+/**
+ * Cleans common OCR confusions in numbers/dates (e.g. 'O'->'0', 'l'/'I'->'1', 'S'->'5')
+ * ONLY when inside a numeric/date/percentage token.
+ */
+function repairNumericToken(token) {
+  return token
+    .replace(/[Oo]/g, "0")
+    .replace(/[lI|]/g, "1")
+    .replace(/[Ss](?=\d)/g, "5")
+    .replace(/\s+/g, "");
+}
+
 const MONTH_MAP = {
   jan: "01", january: "01", feb: "02", february: "02", mar: "03", march: "03",
   apr: "04", april: "04", may: "05", jun: "06", june: "06", jul: "07", july: "07",
@@ -1705,10 +1811,13 @@ const MONTH_MAP = {
 
 function normalizeExtractedDate(raw) {
   if (!raw) return null;
-  const clean = raw.trim();
+  let clean = raw.trim();
+
+  // YYYY-MM-DD or YYYY/MM/DD
   let m = clean.match(/\b(20\d{2})[-\/.](\d{1,2})[-\/.](\d{1,2})\b/);
   if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
 
+  // DD-MM-YYYY or DD/MM/YYYY
   m = clean.match(/\b(\d{1,2})[-\/.](\d{1,2})[-\/.](20\d{2}|\d{2})\b/);
   if (m) {
     const year = m[3].length === 2 ? "20" + m[3] : m[3];
@@ -1719,6 +1828,7 @@ function normalizeExtractedDate(raw) {
     }
   }
 
+  // DD-MMM-YYYY or DD MMM YYYY
   m = clean.match(/\b(\d{1,2})[-\s\/]+([A-Za-z]{3,9})[-\s\/,]+(20\d{2}|\d{2})\b/);
   if (m) {
     const mon = MONTH_MAP[m[2].toLowerCase()];
@@ -1737,16 +1847,68 @@ function extractDatesFromText(text) {
   return [...new Set(tokens)].sort();
 }
 
+/**
+ * Extracts Indian & standard currency amounts even when commas are missing
+ * (e.g. "Rs. 5,00,000.00", "INR 250000", "250000.00", "₹1,25,000")
+ * while filtering out dates, years (2020-2035), percentages, and 4-digit PINs/account tails.
+ */
 function extractCurrencyAmounts(text, minVal) {
-  const labeled = [...text.matchAll(/(?:₹|rs\.?|inr|bal(?:ance)?|avail(?:able)?|principal|amount|deposit)\s*[:\-]?\s*([0-9,]{1,14}(?:\.\d{1,2})?)/gi)]
-    .map(m => Number(m[1].replace(/,/g, "")))
-    .filter(n => !isNaN(n) && n >= minVal && n <= 1000000000);
+  const candidates = [];
 
-  const commaNums = [...text.matchAll(/\b\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?\b/g)]
-    .map(m => Number(m[0].replace(/,/g, "")))
-    .filter(n => !isNaN(n) && n >= minVal);
+  // 1. Explicitly labeled amounts with currency or financial words
+  const labeledRx = /(?:₹|rs\.?|inr|bal(?:ance)?|avail(?:able)?|principal|deposit\s*amt|amount|maturity\s*(?:amt|amount|value)?|corpus)\s*[:=\-]?\s*([0-9OolI|Ss,\s]{2,16}(?:\.[0-9OolI|0-9]{1,2})?)/gi;
+  for (const m of text.matchAll(labeledRx)) {
+    const fixed = repairNumericToken(m[1]).replace(/,/g, "");
+    const n = Number(fixed);
+    if (!isNaN(n) && n >= minVal && n <= 1000000000 && !(n >= 1900 && n <= 2035 && !fixed.includes("."))) {
+      candidates.push(Math.round(n * 100) / 100);
+    }
+  }
 
-  return [...new Set([...labeled, ...commaNums])];
+  // 2. Comma-grouped numbers (Indian 1,00,000 or Western 100,000)
+  for (const m of text.matchAll(/\b\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?\b/g)) {
+    const n = Number(m[0].replace(/,/g, ""));
+    if (!isNaN(n) && n >= minVal && n <= 1000000000) {
+      candidates.push(Math.round(n * 100) / 100);
+    }
+  }
+
+  // 3. Unformatted numbers with decimals >= minVal (e.g., 500000.00 or 75000.50)
+  for (const m of text.matchAll(/\b(\d{4,10}\.\d{1,2})\b/g)) {
+    const n = Number(m[1]);
+    if (!isNaN(n) && n >= minVal && n <= 1000000000) {
+      candidates.push(Math.round(n * 100) / 100);
+    }
+  }
+
+  // 4. Plain large integers >= max(minVal, 10000) not immediately followed by % or months/days/years
+  const floorInt = Math.max(minVal, 10000);
+  for (const m of text.matchAll(/\b(\d{5,10})\b(?!\s*(?:%|months?|mos?|days?|years?|yrs?))/gi)) {
+    const n = Number(m[1]);
+    if (!isNaN(n) && n >= floorInt && n <= 1000000000 && !(n >= 20200101 && n <= 20351231)) {
+      candidates.push(n);
+    }
+  }
+
+  return [...new Set(candidates)];
+}
+
+/**
+ * Extracts interest rates even if OCR drops '%' or reads '7.15 %' / '7,15%' / '7.15 p.a.'
+ */
+function extractInterestRates(text, minRate, maxRate) {
+  const rates = [];
+  // Explicit % or p.a. / roi
+  for (const m of text.matchAll(/(\d{1,2}[.,]\d{1,2})\s*(?:%|p\.?\s*a\.?|percent|roi)/gi)) {
+    const r = Number(repairNumericToken(m[1]).replace(",", "."));
+    if (!isNaN(r) && r >= minRate && r <= maxRate) rates.push(r);
+  }
+  // Standalone decimal numbers in plausible interest range (e.g., 7.15 or 3.50)
+  for (const m of text.matchAll(/\b([2-9]\.\d{1,2}|1[0-5]\.\d{1,2})\b/g)) {
+    const r = Number(m[1]);
+    if (!isNaN(r) && r >= minRate && r <= maxRate) rates.push(r);
+  }
+  return [...new Set(rates)];
 }
 
 /* --- 4A. SAVINGS ACCOUNT TEXT / OCR EXTRACTOR --- */
@@ -1774,9 +1936,9 @@ function parseAndFillSavingsText(text, sourceLabel) {
     document.getElementById("sav-name").value = "Scanned Savings A/c";
   }
 
-  const balMatch = text.match(/(?:avl\.?\s*bal(?:ance)?|available\s*balance|closing\s*balance|clear\s*bal(?:ance)?|balance)\s*(?:is|:|-|\s)*(?:₹|rs\.?|inr)?\s*([0-9,]{1,14}(?:\.\d{1,2})?)/i);
+  const balMatch = text.match(/(?:avl\.?\s*bal(?:ance)?|available\s*balance|closing\s*balance|clear\s*bal(?:ance)?|net\s*balance|balance)\s*(?:is|:|-|\s)*(?:₹|rs\.?|inr)?\s*([0-9OolI|Ss,\s]{1,16}(?:\.[0-9OolI|0-9]{1,2})?)/i);
   if (balMatch && balMatch[1]) {
-    const bal = Number(balMatch[1].replace(/,/g, ""));
+    const bal = Number(repairNumericToken(balMatch[1]).replace(/,/g, ""));
     if (!isNaN(bal) && bal >= 0) {
       document.getElementById("sav-balance").value = bal;
       detected.push(`Balance: ${formatINR(bal)}`);
@@ -1789,11 +1951,10 @@ function parseAndFillSavingsText(text, sourceLabel) {
     }
   }
 
-  const rateMatches = [...text.matchAll(/(\d{1,2}(?:\.\d{1,2})?)\s*%/g)].map(m => Number(m[1]));
-  const validSavRate = rateMatches.find(r => r >= 2.0 && r <= 9.5);
-  if (validSavRate) {
-    document.getElementById("sav-rate").value = validSavRate.toFixed(2);
-    detected.push(`Rate: ${validSavRate}%`);
+  const savRates = extractInterestRates(text, 2.0, 9.5);
+  if (savRates.length > 0) {
+    document.getElementById("sav-rate").value = savRates[0].toFixed(2);
+    detected.push(`Rate: ${savRates[0]}%`);
   }
 
   const summary = detected.length
@@ -1802,12 +1963,13 @@ function parseAndFillSavingsText(text, sourceLabel) {
   setScanProgress("sav", summary, 100);
 }
 
-/* --- 4B. FIXED DEPOSIT TEXT / OCR EXTRACTOR --- */
+/* --- 4B. FIXED DEPOSIT TEXT / OCR EXTRACTOR (TUNED FOR FD ADVICE & SMS) --- */
 function parseAndFillFDText(text, sourceLabel) {
   if (!text || !text.trim()) return;
   const lower = text.toLowerCase();
   const detected = [];
 
+  // 1. Detect Bank
   for (const bank of BANK_DIRECTORY) {
     if (bank.code === "CUSTOM") continue;
     if (bank.keywords.some(kw => lower.includes(kw))) {
@@ -1818,45 +1980,110 @@ function parseAndFillFDText(text, sourceLabel) {
     }
   }
 
-  const receiptMatch = text.match(/(?:fd|deposit|receipt|a\/c|acct|account|ref|no\.?)\s*(?:no\.?|number|#|:|-)?\s*([A-Z0-9*X]{4,18})/i);
-  if (receiptMatch && receiptMatch[1] && /\d/.test(receiptMatch[1])) {
-    const cleanId = receiptMatch[1].replace(/^[*X]+/i, "••");
-    document.getElementById("fd-label").value = `FD ${cleanId}`;
-    detected.push(`ID: ${cleanId}`);
+  // 2. Detect Deposit / Receipt / Account Number
+  // Matches "Deposit Number : 10318877998" or "FD No: ..."
+  const depNumMatch = text.match(/(?:deposit\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?|ref(?:erence)?\s*(?:no\.?)?)\s*[:=\-]?\s*([0-9OolI|Ss]{5,18})\b/i);
+  if (depNumMatch && depNumMatch[1]) {
+    const cleanNum = repairNumericToken(depNumMatch[1]);
+    document.getElementById("fd-label").value = `FD ${cleanNum}`;
+    detected.push(`Deposit #: ${cleanNum}`);
   } else if (!document.getElementById("fd-label").value.trim()) {
     document.getElementById("fd-label").value = "Scanned FD";
   }
 
-  const rateMatches = [...text.matchAll(/(\d{1,2}\.\d{1,2})\s*%/g)].map(m => Number(m[1]));
-  const validRate = rateMatches.find(r => r >= 2.5 && r <= 15.5);
-  if (validRate) {
-    document.getElementById("fd-rate").value = validRate.toFixed(2);
-    detected.push(`Rate: ${validRate}%`);
+  // 3. Detect Rate Of Interest (e.g., "Rate Of Interest : 7.75%")
+  const roiLabelMatch = text.match(/(?:rate\s*of\s*interest|int(?:erest)?\s*rate|roi)\s*[:=\-]?\s*([0-9OolI|Ss.,]{2,6})\s*%?/i);
+  let rateVal = null;
+  if (roiLabelMatch && roiLabelMatch[1]) {
+    const fixedR = Number(repairNumericToken(roiLabelMatch[1]).replace(",", "."));
+    if (!isNaN(fixedR) && fixedR >= 2.0 && fixedR <= 16.0) rateVal = fixedR;
+  }
+  if (!rateVal) {
+    const rates = extractInterestRates(text, 2.0, 16.0);
+    if (rates.length > 0) rateVal = rates[0];
+  }
+  if (rateVal) {
+    document.getElementById("fd-rate").value = rateVal.toFixed(2);
+    detected.push(`Rate: ${rateVal.toFixed(2)}%`);
   }
 
-  const allAmounts = extractCurrencyAmounts(text, 1000).sort((a, b) => a - b);
-  if (allAmounts.length >= 1) {
-    const principal = allAmounts[0];
-    document.getElementById("fd-principal").value = principal;
-    detected.push(`Principal: ${formatINR(principal)}`);
-    if (allAmounts.length >= 2 && allAmounts[1] > principal && allAmounts[1] < principal * 2.5) {
-      document.getElementById("fd-receipt-override").value = allAmounts[1];
-      detected.push(`Maturity Val: ${formatINR(allAmounts[1])}`);
+  // 4. Detect Deposit Amount (Principal) & Maturity Value
+  // Explicitly match "Deposit Amount : INR 20,00,000.00" and "Maturity Value : INR 23,31,856.00"
+  let principalVal = null;
+  let maturityVal = null;
+
+  const depAmtMatch = text.match(/(?:deposit\s*(?:amt|amount)|principal\s*(?:amt|amount)?)\s*[:=\-]?\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{3,18})/i);
+  if (depAmtMatch && depAmtMatch[1]) {
+    const p = Number(repairNumericToken(depAmtMatch[1]).replace(/,/g, ""));
+    if (!isNaN(p) && p >= 500 && p <= 1000000000) principalVal = Math.round(p * 100) / 100;
+  }
+
+  const matAmtMatch = text.match(/maturity\s*(?:val(?:ue)?|amt|amount)\s*[:=\-]?\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{3,18})/i);
+  if (matAmtMatch && matAmtMatch[1]) {
+    const mVal = Number(repairNumericToken(matAmtMatch[1]).replace(/,/g, ""));
+    if (!isNaN(mVal) && mVal >= 500 && mVal <= 1000000000) maturityVal = Math.round(mVal * 100) / 100;
+  }
+
+  // Fallback to general currency extractor if labeled fields weren't matched
+  if (!principalVal || !maturityVal) {
+    const allAmounts = extractCurrencyAmounts(text, 500)
+      // Exclude 10-12 digit deposit/cust numbers
+      .filter(n => n < 10000000000)
+      .sort((a, b) => a - b);
+    if (!principalVal && allAmounts.length >= 1) {
+      principalVal = allAmounts[0];
+    }
+    if (!maturityVal && allAmounts.length >= 2) {
+      const candidateMat = allAmounts.find(x => x > principalVal && x < principalVal * 2.5);
+      if (candidateMat) maturityVal = candidateMat;
     }
   }
 
-  const uniqueDates = extractDatesFromText(text);
-  if (uniqueDates.length >= 1) {
-    document.getElementById("fd-start").value = uniqueDates[0];
-    onFDStartChange();
-    detected.push(`Start: ${uniqueDates[0]}`);
+  if (principalVal) {
+    document.getElementById("fd-principal").value = principalVal;
+    detected.push(`Principal: ${formatINR(principalVal)}`);
+  }
+  if (maturityVal && (!principalVal || maturityVal > principalVal)) {
+    document.getElementById("fd-receipt-override").value = maturityVal;
+    detected.push(`Maturity Val: ${formatINR(maturityVal)}`);
   }
 
-  const tenureMatch = text.match(/\b(\d{1,4})\s*(months?|mos?|days?|years?|yrs?)\b/i);
-  if (tenureMatch) {
-    const val = Number(tenureMatch[1]);
-    const unitRaw = tenureMatch[2].toLowerCase();
-    if (unitRaw.startsWith("day")) {
+  // 5. Detect Start Date ("Date Of Deposit : 12-DEC-2026") & Maturity Date ("Date Of Maturity : 12-DEC-2028")
+  let startDateVal = null;
+  let matDateVal = null;
+
+  const startLblMatch = text.match(/date\s*of\s*deposit\s*[:=\-]?\s*([0-9OolI|A-Za-z\-\/\.]{6,14})/i);
+  if (startLblMatch && startLblMatch[1]) {
+    startDateVal = normalizeExtractedDate(repairNumericToken(startLblMatch[1]));
+  }
+  const matLblMatch = text.match(/date\s*of\s*maturity\s*[:=\-]?\s*([0-9OolI|A-Za-z\-\/\.]{6,14})/i);
+  if (matLblMatch && matLblMatch[1]) {
+    matDateVal = normalizeExtractedDate(repairNumericToken(matLblMatch[1]));
+  }
+
+  const uniqueDates = extractDatesFromText(text);
+  if (!startDateVal && uniqueDates.length >= 1) {
+    startDateVal = uniqueDates[0];
+  }
+  if (!matDateVal && uniqueDates.length >= 2) {
+    matDateVal = uniqueDates[uniqueDates.length - 1];
+  }
+
+  if (startDateVal) {
+    document.getElementById("fd-start").value = startDateVal;
+    onFDStartChange();
+    detected.push(`Start: ${startDateVal}`);
+  }
+
+  // 6. Detect Tenure ("Period : 2 Years", "18 Months", "365 Days", or from Start -> Maturity Date)
+  const periodLblMatch = text.match(/(?:period|tenure|term)\s*[:=\-]?\s*(\d{1,4})\s*(months?|mos?|mths?|days?|dys?|years?|yrs?)\b/i);
+  const generalTenureMatch = text.match(/\b(\d{1,4})\s*(months?|mos?|mths?|days?|dys?|years?|yrs?)\b/i);
+  const tMatch = periodLblMatch || generalTenureMatch;
+
+  if (tMatch) {
+    const val = Number(tMatch[1]);
+    const unitRaw = tMatch[2].toLowerCase();
+    if (unitRaw.startsWith("day") || unitRaw.startsWith("dy")) {
       document.getElementById("fd-tenure-unit").value = "DAYS";
       document.getElementById("fd-tenure-val").value = Math.min(3650, val);
       detected.push(`Tenure: ${val}d`);
@@ -1869,20 +2096,32 @@ function parseAndFillFDText(text, sourceLabel) {
       document.getElementById("fd-tenure-val").value = Math.min(120, val);
       detected.push(`Tenure: ${val}m`);
     }
-  } else if (uniqueDates.length >= 2) {
-    const diffDays = daysBetween(uniqueDates[0], uniqueDates[uniqueDates.length - 1]);
+  } else if (startDateVal && matDateVal && matDateVal > startDateVal) {
+    const diffDays = daysBetween(startDateVal, matDateVal);
     if (diffDays >= 7 && diffDays <= 3650) {
       document.getElementById("fd-tenure-unit").value = "DAYS";
       document.getElementById("fd-tenure-val").value = diffDays;
-      detected.push(`Tenure: ${diffDays}d (to ${uniqueDates[uniqueDates.length - 1]})`);
+      detected.push(`Tenure: ${diffDays}d (to ${matDateVal})`);
     }
   }
 
+  // 7. Detect Payout Mode & Maturity Instruction (e.g. "Re-Invest", "On Maturity/Rollover", "Auto Closure")
   if (/non[-\s]?cumulative|quarterly\s*payout|monthly\s*payout|interest\s*payout/i.test(text)) {
     document.getElementById("fd-payout-mode").value = "CREDIT_SAVINGS";
     onFDPayoutOrMaturityChange();
-  } else if (/cumulative|reinvest/i.test(text)) {
+  } else if (/re[-\s]?invest|cumulative|on\s*maturity\/rollover/i.test(text)) {
     document.getElementById("fd-payout-mode").value = "REINVEST";
+    onFDPayoutOrMaturityChange();
+  }
+
+  if (/auto\s*clos/i.test(text)) {
+    document.getElementById("fd-maturity-inst").value = "CLOSE_TO_SAVINGS";
+    onFDPayoutOrMaturityChange();
+  } else if (/renew.*principal\s*only|principal\s*only/i.test(text)) {
+    document.getElementById("fd-maturity-inst").value = "RENEW_PRINCIPAL";
+    onFDPayoutOrMaturityChange();
+  } else if (/renew|rollover/i.test(text)) {
+    document.getElementById("fd-maturity-inst").value = "RENEW_ALL";
     onFDPayoutOrMaturityChange();
   }
 
@@ -1893,7 +2132,7 @@ function parseAndFillFDText(text, sourceLabel) {
   setScanProgress("fd", summary, 100);
 }
 
-/* --- 4C. LOYALTY WALLET TEXT / OCR EXTRACTOR (DETECTS PROGRAM + OFFICIAL TIER) --- */
+/* --- 4C. LOYALTY WALLET TEXT / OCR EXTRACTOR --- */
 function parseAndFillLoyaltyText(text, sourceLabel) {
   if (!text || !text.trim()) return;
   const lower = text.toLowerCase();
@@ -1911,10 +2150,8 @@ function parseAndFillLoyaltyText(text, sourceLabel) {
     }
   }
 
-  // Match official program-specific tier keywords
   const progToCheck = matchedProg || LOYALTY_PROGRAMS.find(p => p.code === document.getElementById("loy-program-code").value);
   if (progToCheck && Array.isArray(progToCheck.tiers)) {
-    // Check from highest tier down to base tier so specific phrases (e.g. "Diamond Reserve", "Platinum Select", "Elite Gold") match first
     for (let i = progToCheck.tiers.length - 1; i >= 0; i--) {
       const t = progToCheck.tiers[i];
       if (t.keywords && t.keywords.some(kw => lower.includes(kw))) {
@@ -1928,13 +2165,13 @@ function parseAndFillLoyaltyText(text, sourceLabel) {
 
   let ptsFound = null;
   const ptsPatterns = [
-    /(?:closing\s*balance|available\s*points|total\s*points|reward\s*points|edge\s*miles|edge\s*rewards|skywards\s*miles|avios|bluchips?|green\s*points|points\s*balance|miles\s*balance)\s*(?:is|:|-|\s)*([0-9,]{1,12})/i,
-    /\b([0-9,]{2,12})\s*(?:reward\s*points|edge\s*miles|edge\s*rewards|maharaja\s*points|krisflyer\s*miles|skywards\s*miles|avios|bluchips?|bonvoy\s*points|green\s*points|pts|points|miles)\b/i
+    /(?:closing\s*balance|available\s*points|total\s*points|reward\s*points|edge\s*miles|edge\s*rewards|skywards\s*miles|avios|bluchips?|green\s*points|points\s*balance|miles\s*balance)\s*(?:is|:|-|\s)*([0-9OolI|,\s]{1,14})/i,
+    /\b([0-9OolI|,\s]{2,14})\s*(?:reward\s*points|edge\s*miles|edge\s*rewards|maharaja\s*points|krisflyer\s*miles|skywards\s*miles|avios|bluchips?|bonvoy\s*points|green\s*points|pts|points|miles)\b/i
   ];
   for (const rx of ptsPatterns) {
     const m = text.match(rx);
     if (m && m[1]) {
-      const val = Math.round(Number(m[1].replace(/,/g, "")));
+      const val = Math.round(Number(repairNumericToken(m[1]).replace(/,/g, "")));
       if (!isNaN(val) && val > 0 && val <= 100000000) {
         ptsFound = val;
         break;
@@ -1946,6 +2183,15 @@ function parseAndFillLoyaltyText(text, sourceLabel) {
       .map(m => Math.round(Number(m[0].replace(/,/g, ""))))
       .filter(n => !isNaN(n) && n >= 50 && n <= 50000000);
     if (nums.length > 0) ptsFound = nums[0];
+  }
+  if (!ptsFound) {
+    for (const m of text.matchAll(/\b(\d{3,8})\b/g)) {
+      const n = Number(m[1]);
+      if (!isNaN(n) && n >= 100 && n <= 10000000 && !(n >= 1900 && n <= 2035)) {
+        ptsFound = n;
+        break;
+      }
+    }
   }
   if (ptsFound) {
     document.getElementById("loy-points").value = ptsFound;
