@@ -1898,15 +1898,20 @@ function parseAndFillFDText(text, sourceLabel) {
   }
 
   // 8. Maturity Instruction (Auto Closure vs Renew)
-  if (/auto[-\s]?clos/i.test(text)) {
+  const normalizedText = text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ");
+  const hasAutoClose = /auto\s*[-\s]?\s*clos|maturity\s*instruction\s*[:=\-]?\s*(?:auto\s*[-\s]?\s*)?clos|\bclose\s*(?:on|at)\s*maturity\b/i.test(normalizedText);
+  const hasRenewPrincipalOnly = /renew.*principal\s*only|principal\s*only/i.test(normalizedText);
+  const hasRenewOrRollover = /\brenew\b|\brollover\b/i.test(normalizedText);
+
+  if (hasAutoClose) {
     document.getElementById("fd-maturity-inst").value = "CLOSE_TO_SAVINGS";
     onFDPayoutOrMaturityChange();
     detected.push("Auto-Close at Maturity");
-  } else if (/renew.*principal\s*only|principal\s*only/i.test(text)) {
+  } else if (hasRenewPrincipalOnly) {
     document.getElementById("fd-maturity-inst").value = "RENEW_PRINCIPAL";
     onFDPayoutOrMaturityChange();
     detected.push("Renew Principal Only");
-  } else if (/renew|rollover/i.test(text)) {
+  } else if (hasRenewOrRollover) {
     document.getElementById("fd-maturity-inst").value = "RENEW_ALL";
     onFDPayoutOrMaturityChange();
     detected.push("Auto-Renew All");
