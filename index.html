@@ -2707,9 +2707,10 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     };
   }
 
-  // Otherwise parse as Fixed Deposit (keyed uniquely by Deposit / Receipt Number)
-  const depNumRaw = sameLineVal(/(?:deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|Ss]{4,18})/i);
-  const cleanNum = depNumRaw ? repairNumericToken(depNumRaw).replace(/[^0-9]/g, "") : "";
+  // Otherwise parse as Fixed Deposit (keyed uniquely by Fixed Deposit No / Deposit Number / Receipt Number)
+  const depNumRaw = sameLineVal(/(?:fixed\s*deposit\s*(?:no\.?|number|#)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([A-Za-z0-9X*•]{4,22})/i);
+  const rawDepToken = depNumRaw ? depNumRaw.trim().split(/\s+/)[0] : "";
+  const cleanNum = rawDepToken ? repairNumericToken(rawDepToken).replace(/[^A-Za-z0-9]/g, "") : "";
   const label = cleanNum.length >= 4 ? `FD ${cleanNum}` : "Imported FD";
 
   let rate = 7.0;
@@ -2759,7 +2760,9 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
   const yrsM = scope.match(/\b(\d{1,3})\s*(?:years?|yrs?)\b/i);
   const mosM = scope.match(/\b(\d{1,4})\s*(?:months?|mos?|mths?)\b/i);
   const dysM = scope.match(/\b(\d{1,4})\s*(?:days?|dys?)\b/i);
-  const isComp = (yrsM && (mosM || dysM) && !/\(\s*\d+\s*months?\s*\)/i.test(scope)) || (mosM && dysM);
+  const hasNonZeroDays = dysM && Number(dysM[1]) > 0;
+  const hasNonZeroMos = mosM && Number(mosM[1]) > 0;
+  const isComp = (yrsM && (hasNonZeroMos || hasNonZeroDays) && !/\(\s*\d+\s*months?\s*\)/i.test(scope)) || (hasNonZeroMos && hasNonZeroDays);
 
   if (isComp && startDate && matDate && matDate > startDate) {
     const exactD = daysBetween(startDate, matDate);
@@ -2768,11 +2771,11 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     tenureUnit = "DAYS"; tenureVal = Math.min(3650, Number(yrsM[1]) * 365 + Number(dysM[1]));
   } else if (isComp && yrsM && mosM) {
     tenureUnit = "MONTHS"; tenureVal = Math.min(120, Number(yrsM[1]) * 12 + Number(mosM[1]));
-  } else if (mosM) {
+  } else if (hasNonZeroMos) {
     tenureUnit = "MONTHS"; tenureVal = Math.min(120, Number(mosM[1]));
-  } else if (yrsM) {
+  } else if (yrsM && Number(yrsM[1]) > 0) {
     tenureUnit = "MONTHS"; tenureVal = Math.min(120, Number(yrsM[1]) * 12);
-  } else if (dysM) {
+  } else if (hasNonZeroDays) {
     tenureUnit = "DAYS"; tenureVal = Math.min(3650, Number(dysM[1]));
   } else if (startDate && matDate && matDate > startDate) {
     const d = daysBetween(startDate, matDate);
@@ -2791,7 +2794,7 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
   // Maturity Instruction
   const norm = clean.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ");
   let maturityInst = "RENEW_ALL";
-  if (/auto\s*[-\s]?\s*clos|maturity\s*instruction\s*[:=\-]?\s*(?:auto\s*[-\s]?\s*)?clos|\bclose\s*(?:on|at)\s*maturity\b/i.test(norm)) {
+  if (/auto\s*[-\s]?\s*clos|do\s*not\s*renew|maturity\s*instruction(?:s)?\s*[:=\-]?\s*(?:auto\s*[-\s]?\s*)?(?:clos|do\s*not\s*renew)|\bclose\s*(?:on|at)\s*maturity\b/i.test(norm)) {
     maturityInst = "CLOSE_TO_SAVINGS";
   } else if (/renew.*principal\s*only|principal\s*only/i.test(norm)) {
     maturityInst = "RENEW_PRINCIPAL";
@@ -2975,38 +2978,82 @@ function renderBulkPreviewList() {
   }).join("");
 }
 
+function normalizeAssetKey(str) {
+  return String(str || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+}
+
+function findExistingSavingsMatch(item) {
+  const tailMatch = (item.name || "").match(/(\d{3,6})\s*$/);
+  const tail = tailMatch ? tailMatch[1].slice(-4) : "";
+  const normName = normalizeAssetKey(item.name);
+  return state.savings.find(s => {
+    const existingTailMatch = (s.name || "").match(/(\d{3,6})\s*$/);
+    const existingTail = existingTailMatch ? existingTailMatch[1].slice(-4) : "";
+    const sameBank = (s.bankCode && item.bankCode && s.bankCode === item.bankCode) ||
+      normalizeAssetKey(s.bankName) === normalizeAssetKey(item.bankName);
+    if (tail && existingTail && tail === existingTail && sameBank) return true;
+    if (normName && normalizeAssetKey(s.name) === normName && sameBank) return true;
+    return false;
+  }) || null;
+}
+
+function findExistingFDMatch(item) {
+  const normLabel = normalizeAssetKey(item.label);
+  if (!normLabel || normLabel === "FD" || normLabel === "IMPORTEDFD") return null;
+  return state.fds.find(f => normalizeAssetKey(f.label) === normLabel) || null;
+}
+
 function commitAllBulkItems() {
   if (!bulkDraftItems.length) return;
   const pastMode = document.getElementById("bulk-past-mode").value;
-  let savAdded = 0;
-  let fdAdded = 0;
+  let savAdded = 0, savUpdated = 0;
+  let fdAdded = 0, fdUpdated = 0;
 
-  // 1. Add all Savings Accounts first so newly imported FDs in the same batch can link to them!
+  // 1. Add or update Savings Accounts first so newly imported FDs in the same batch can link to them
   for (const item of bulkDraftItems) {
     if (item.kind !== "SAVINGS") continue;
-    const newSav = {
-      id: "sav_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
-      memberId: item.memberId,
-      bankCode: item.bankCode,
-      bankName: item.bankName,
-      name: item.name.trim() || "Imported Savings",
-      balance: Math.max(0, Number(item.balance) || 0),
-      rate: Math.max(0, Number(item.rate) || 0),
-      freq: item.freq || "CALENDAR_QUARTER",
-      lastCreditedDate: state.trackerDate
-    };
-    state.savings.push(newSav);
-    addLedgerEntry(state.trackerDate, newSav.memberId, "Account Added (Bulk)", `Added ${newSav.bankName} (${newSav.name})`, formatINR(newSav.balance));
-    savAdded++;
+    const cleanBalance = Math.max(0, Number(item.balance) || 0);
+    const cleanRate = Math.max(0, Number(item.rate) || 0);
+    const cleanName = item.name.trim() || "Imported Savings";
+    const cleanFreq = item.freq || "CALENDAR_QUARTER";
+
+    const existingSav = findExistingSavingsMatch(item);
+    if (existingSav) {
+      existingSav.memberId = item.memberId;
+      existingSav.bankCode = item.bankCode;
+      existingSav.bankName = item.bankName;
+      existingSav.name = cleanName;
+      existingSav.balance = cleanBalance;
+      existingSav.rate = cleanRate;
+      existingSav.freq = cleanFreq;
+      addLedgerEntry(state.trackerDate, existingSav.memberId, "Account Updated (Bulk)", `Updated ${existingSav.bankName} (${existingSav.name})`, formatINR(existingSav.balance));
+      savUpdated++;
+    } else {
+      const newSav = {
+        id: "sav_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+        memberId: item.memberId,
+        bankCode: item.bankCode,
+        bankName: item.bankName,
+        name: cleanName,
+        balance: cleanBalance,
+        rate: cleanRate,
+        freq: cleanFreq,
+        lastCreditedDate: state.trackerDate
+      };
+      state.savings.push(newSav);
+      addLedgerEntry(state.trackerDate, newSav.memberId, "Account Added (Bulk)", `Added ${newSav.bankName} (${newSav.name})`, formatINR(newSav.balance));
+      savAdded++;
+    }
   }
 
-  // 2. Add all Fixed Deposits
+  // 2. Add or update Fixed Deposits
   for (const item of bulkDraftItems) {
     if (item.kind !== "FD") continue;
     const principal = Math.max(100, Number(item.principal) || 0);
     const rate = Math.max(0.1, Number(item.rate) || 0);
     const startDate = item.startDate || state.trackerDate;
     const maturityDate = computeFDMatDate(startDate, item.tenureUnit, item.tenureVal);
+    const cleanLabel = item.label.trim() || "Imported FD";
 
     // Match linked savings account by tail4 digits first; if missing, auto-create from Transfer To account number
     let linkedSav = item.targetTail4
@@ -3034,43 +3081,70 @@ function commitAllBulkItems() {
     const isPast = startDate < state.trackerDate;
     const effectivePastMode = isPast ? pastMode : "BACKFILL";
 
-    const newFD = {
-      id: "fd_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
-      memberId: item.memberId,
-      bankCode: item.bankCode,
-      bankName: item.bankName,
-      label: item.label.trim() || "Imported FD",
-      principal,
-      currentValue: principal,
-      totalCreditedInterest: 0,
-      rate,
-      startDate,
-      tenureUnit: item.tenureUnit,
-      tenureVal: item.tenureVal,
-      maturityDate,
-      quarterStrategy: item.quarterStrategy,
-      payoutMode: item.payoutMode,
-      maturityInst: item.maturityInst,
-      linkedSavingsId: linkedSav ? linkedSav.id : "",
-      receiptOverride: Number(item.receiptOverride) || 0,
-      status: "ACTIVE",
-      needsRateCheck: false,
-      lastCreditedDate: effectivePastMode === "FROM_TODAY" ? state.trackerDate : startDate
-    };
-
-    state.fds.push(newFD);
-    addLedgerEntry(state.trackerDate, newFD.memberId, "FD Booked (Bulk)", `${newFD.bankName} — ${newFD.label} @ ${rate}%`, formatINR(principal));
-    if (effectivePastMode === "BACKFILL") {
-      processFDUpTo(newFD, state.trackerDate);
+    const existingFD = findExistingFDMatch(item);
+    if (existingFD) {
+      Object.assign(existingFD, {
+        memberId: item.memberId,
+        bankCode: item.bankCode,
+        bankName: item.bankName,
+        label: cleanLabel,
+        principal,
+        rate,
+        startDate,
+        tenureUnit: item.tenureUnit,
+        tenureVal: item.tenureVal,
+        maturityDate,
+        quarterStrategy: item.quarterStrategy,
+        payoutMode: item.payoutMode,
+        maturityInst: item.maturityInst,
+        linkedSavingsId: linkedSav ? linkedSav.id : (existingFD.linkedSavingsId || ""),
+        receiptOverride: Number(item.receiptOverride) || 0,
+        status: "ACTIVE",
+        needsRateCheck: false
+      });
+      if (effectivePastMode === "BACKFILL") {
+        existingFD.currentValue = principal;
+        existingFD.totalCreditedInterest = 0;
+        existingFD.lastCreditedDate = startDate;
+        processFDUpTo(existingFD, state.trackerDate);
+      } else {
+        existingFD.currentValue = principal;
+        existingFD.lastCreditedDate = state.trackerDate;
+      }
+      addLedgerEntry(state.trackerDate, existingFD.memberId, "FD Updated (Bulk)", `Updated ${existingFD.bankName} — ${existingFD.label} @ ${rate}%`, formatINR(principal));
+      fdUpdated++;
+    } else {
+      const newFD = {
+        id: "fd_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+        memberId: item.memberId,
+        bankCode: item.bankCode,
+        bankName: item.bankName,
+        label: cleanLabel,
+        principal,
+        currentValue: principal,
+        totalCreditedInterest: 0,
+        rate, startDate, tenureUnit: item.tenureUnit, tenureVal: item.tenureVal, maturityDate,
+        quarterStrategy: item.quarterStrategy, payoutMode: item.payoutMode, maturityInst: item.maturityInst,
+        linkedSavingsId: linkedSav ? linkedSav.id : "",
+        receiptOverride: Number(item.receiptOverride) || 0,
+        status: "ACTIVE",
+        needsRateCheck: false,
+        lastCreditedDate: effectivePastMode === "FROM_TODAY" ? state.trackerDate : startDate
+      };
+      state.fds.push(newFD);
+      addLedgerEntry(state.trackerDate, newFD.memberId, "FD Booked (Bulk)", `${newFD.bankName} — ${newFD.label} @ ${rate}%`, formatINR(principal));
+      if (effectivePastMode === "BACKFILL") {
+        processFDUpTo(newFD, state.trackerDate);
+      }
+      fdAdded++;
     }
-    fdAdded++;
   }
 
   bulkDraftItems = [];
   saveState();
   closeModal("bulk-modal");
   renderAll();
-  alert(`Successfully added ${fdAdded} Fixed Deposit(s) and ${savAdded} Savings Account(s)!`);
+  alert(`Import complete: ${fdAdded} FD(s) added, ${fdUpdated} FD(s) updated; ${savAdded} Savings added, ${savUpdated} Savings updated.`);
 }
 
 /* ============================================================================
