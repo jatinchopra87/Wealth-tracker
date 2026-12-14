@@ -2656,10 +2656,14 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     return null;
   }
 
-  // Classify strictly by Account Type / Type / Deposit Type identifier
-  const accountTypeVal = (sameLineVal(/(?:account\s*type|deposit\s*type|type)\s*[:=\-—|]*\s*([^\r\n|]+)/i) || "").toLowerCase();
-  const hasSavingsAccountType = /\bsavings\b/.test(accountTypeVal) || /account\s*type\s*[:=\-—|]*\s*savings/i.test(clean);
-  const hasFDAccountType = /\b(?:fixed\s*deposit|fd)\b/.test(accountTypeVal) || /fixed\s*deposit\s*advice/i.test(clean);
+  // Classify strictly by Account Type / Type / Deposit Type identifier (including columnar IndusInd & IDFC advices)
+  const accountTypeVal = (sameLineVal(/(?:account\s*type|deposit\s*type|type)\b\s*[:=\-—|]*\s*([^\r\n|]+)/i) || "").toLowerCase();
+  const hasSavingsAccountType = /\bsavings\b/.test(accountTypeVal)
+    || /account\s*type\b\s*[:=\-—|]*\s*savings/i.test(clean)
+    || /savings\s*account\s*(?:summary|details)|transaction\s*history\s*for\s*savings\s*account|indus\s*pioneer/i.test(clean);
+  const hasFDAccountType = /\b(?:fixed\s*deposit|fd)\b/.test(accountTypeVal)
+    || /fixed\s*deposit\s*advice/i.test(clean)
+    || /deposit\s*type\b[\s\S]{0,40}?\b(?:fixed\s*deposit|fd)\b/i.test(clean);
 
   const isSavings = hasSavingsAccountType && !hasFDAccountType;
   const isFD = hasFDAccountType && !hasSavingsAccountType;
@@ -2670,7 +2674,8 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
   const memberId = matchOrSuggestMember(clean, fallbackMemberId);
 
   if (isSavings) {
-    const acctMatch = clean.match(/(?:account\s*(?:number|no\.?)|a\/c|acct|savings)\s*(?:\/\s*last\s*4\s*digits)?\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*[X*•]*(\d{3,16})/i);
+    const acctMatch = clean.match(/(?:account\s*(?:number|no\.?)|a\/c|acct|savings)\s*(?:\/\s*last\s*4\s*digits)?\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*[X*•]*(\d{4,16})/i)
+      || clean.match(/account\s*no\.[\s\S]{0,80}?\b(\d{6,18})\b/i);
     const tail4 = acctMatch && acctMatch[1] ? acctMatch[1].slice(-4) : "";
     const name = tail4 ? `Savings ••${tail4}` : "Imported Savings A/c";
 
@@ -2684,6 +2689,12 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
       const cbMatch = clean.match(/closing\s*balance[\s\S]{0,120}?([0-9]{1,3}(?:,[0-9]{2,3})+\.[0-9]{2})/i);
       if (cbMatch && cbMatch[1]) {
         balance = Math.max(0, Number(cbMatch[1].replace(/,/g, "")) || 0);
+      }
+    }
+    if (!balance) {
+      const colBalMatch = clean.match(/(?:indus\s*pioneer|inr)\s+\d+(?:\.\d+)?\s+([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+\.[0-9]{1,2})/i);
+      if (colBalMatch && colBalMatch[1]) {
+        balance = Math.max(0, Number(colBalMatch[1].replace(/,/g, "")) || 0);
       }
     }
     if (!balance) {
@@ -2708,7 +2719,7 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
   }
 
   // Otherwise parse as Fixed Deposit (keyed uniquely by Fixed Deposit No / Deposit Number / Receipt Number)
-  const depNumRaw = sameLineVal(/(?:fixed\s*deposit\s*(?:no\.?|number|#)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([A-Za-z0-9X*•]{4,22})/i);
+  const depNumRaw = sameLineVal(/(?:fixed\s*deposit\s*(?:no\.?|number|#)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\b\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*([A-Za-z0-9X*•]{4,22})/i);
   const rawDepToken = depNumRaw ? depNumRaw.trim().split(/\s+/)[0] : "";
   const cleanNum = rawDepToken ? repairNumericToken(rawDepToken).replace(/[^A-Za-z0-9]/g, "") : "";
   const label = cleanNum.length >= 4 ? `FD ${cleanNum}` : "Imported FD";
@@ -2725,7 +2736,7 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
 
   let principal = 0;
   let maturityVal = 0;
-  const depAmtRaw = sameLineVal(/(?:principal\s*(?:\/\s*deposit)?\s*(?:amt|amount)?|deposit\s*(?:amt|amount))\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
+  const depAmtRaw = sameLineVal(/(?:principal\s*(?:\/\s*deposit)?\s*(?:amt|amount)?|deposit\s*(?:amt|amount))\b\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
   if (depAmtRaw) {
     const np = depAmtRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
     if (np) principal = Number(repairNumericToken(np[1]).replace(/[^0-9.]/g, "")) || 0;
