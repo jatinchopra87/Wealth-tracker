@@ -3564,23 +3564,27 @@ function validateImportedState(obj) {
   return null;
 }
 
+function normalizeDepositKey(label) {
+  const raw = normalizeAssetKey(label);
+  return raw.replace(/^(?:FIXEDDEPOSIT|FD)/, "");
+}
+
 function deduplicateWholePortfolio() {
   if (!state || isReadOnlyViewer()) return;
 
-  // 1. Deduplicate Fixed Deposits by normalized deposit label / number
+  // 1. Deduplicate Fixed Deposits by normalized deposit number / label (or identical bank + principal + start + maturity)
   const fdByKey = new Map();
   for (const fd of (state.fds || [])) {
-    const key = normalizeAssetKey(fd.label);
-    const isGeneric = !key || key === "FD" || key === "IMPORTEDFD" || key === "SCANNEDFD";
-    if (isGeneric) {
-      fdByKey.set(fd.id, fd);
-      continue;
-    }
+    const depKey = normalizeDepositKey(fd.label);
+    const isGeneric = !depKey || depKey === "IMPORTEDFD" || depKey === "SCANNEDFD";
+    const key = !isGeneric
+      ? `DEP:${depKey}`
+      : `ATTR:${fd.bankCode || ""}:${Number(fd.principal || 0)}:${fd.startDate || ""}:${fd.maturityDate || ""}`;
+
     const existing = fdByKey.get(key);
     if (!existing) {
       fdByKey.set(key, fd);
     } else {
-      // Keep ACTIVE over CLOSED, and keep the entry with higher principal / currentValue
       const curScore = (fd.status === "ACTIVE" ? 1000000000 : 0) + Number(fd.currentValue || fd.principal || 0);
       const prevScore = (existing.status === "ACTIVE" ? 1000000000 : 0) + Number(existing.currentValue || existing.principal || 0);
       if (curScore >= prevScore) {
@@ -4932,6 +4936,7 @@ function updateStorageBanners() {
 }
 
 function renderAll() {
+  if (state && !isReadOnlyViewer()) deduplicateWholePortfolio();
   const cur = getActiveState();
   updateStorageBanners();
   updateDriveModalUI();
