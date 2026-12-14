@@ -3553,11 +3553,92 @@ function validateImportedState(obj) {
   return null;
 }
 
+function deduplicateWholePortfolio() {
+  if (!state || isReadOnlyViewer()) return;
+
+  // 1. Deduplicate Fixed Deposits by normalized deposit label / number
+  const fdByKey = new Map();
+  for (const fd of (state.fds || [])) {
+    const key = normalizeAssetKey(fd.label);
+    const isGeneric = !key || key === "FD" || key === "IMPORTEDFD" || key === "SCANNEDFD";
+    if (isGeneric) {
+      fdByKey.set(fd.id, fd);
+      continue;
+    }
+    const existing = fdByKey.get(key);
+    if (!existing) {
+      fdByKey.set(key, fd);
+    } else {
+      // Keep ACTIVE over CLOSED, and keep the entry with higher principal / currentValue
+      const curScore = (fd.status === "ACTIVE" ? 1000000000 : 0) + Number(fd.currentValue || fd.principal || 0);
+      const prevScore = (existing.status === "ACTIVE" ? 1000000000 : 0) + Number(existing.currentValue || existing.principal || 0);
+      if (curScore >= prevScore) {
+        fdByKey.set(key, Object.assign({}, existing, fd, { id: existing.id }));
+      }
+    }
+  }
+  state.fds = Array.from(fdByKey.values());
+
+  // 2. Deduplicate Savings Accounts by bank + tail digits / normalized name
+  const savByKey = new Map();
+  for (const sav of (state.savings || [])) {
+    const tailMatch = (sav.name || "").match(/(\d{3,6})\s*$/);
+    const tail = tailMatch ? tailMatch[1].slice(-4) : "";
+    const bankKey = sav.bankCode && sav.bankCode !== "CUSTOM" ? sav.bankCode : normalizeAssetKey(sav.bankName);
+    const key = tail ? `SAV:${bankKey}:TAIL:${tail}` : `SAV:${bankKey}:NAME:${normalizeAssetKey(sav.name)}`;
+    const existing = savByKey.get(key);
+    if (!existing) {
+      savByKey.set(key, sav);
+    } else {
+      // Prefer non-zero balance or higher balance when merging duplicate savings entries
+      if (Number(sav.balance || 0) >= Number(existing.balance || 0)) {
+        savByKey.set(key, Object.assign({}, existing, sav, { id: existing.id }));
+      } else if (!existing.name && sav.name) {
+        existing.name = sav.name;
+      }
+    }
+  }
+  state.savings = Array.from(savByKey.values());
+
+  // Re-point any FD linkedSavingsId that pointed to a removed duplicate savings ID
+  const validSavIds = new Set(state.savings.map(s => s.id));
+  for (const fd of state.fds) {
+    if (fd.linkedSavingsId && !validSavIds.has(fd.linkedSavingsId)) {
+      const fallbackSav = state.savings.find(s => s.memberId === fd.memberId) || state.savings[0];
+      fd.linkedSavingsId = fallbackSav ? fallbackSav.id : "";
+    }
+  }
+
+  // 3. Deduplicate Loyalty Wallets by memberId + programCode + tier
+  const loyByKey = new Map();
+  for (const loy of (state.loyalty || [])) {
+    const key = `LOY:${loy.memberId || ""}:${loy.programCode || ""}:${loy.tier || ""}`;
+    const existing = loyByKey.get(key);
+    if (!existing) {
+      loyByKey.set(key, loy);
+    } else {
+      const mergedBatches = [...(existing.batches || []), ...(loy.batches || [])];
+      const seenBatchIds = new Set();
+      existing.batches = mergedBatches.filter(b => {
+        if (!b || seenBatchIds.has(b.id)) return false;
+        seenBatchIds.add(b.id);
+        return true;
+      });
+      existing.inrPerPoint = Number(loy.inrPerPoint ?? existing.inrPerPoint);
+      if ((loy.lastActivityDate || "") > (existing.lastActivityDate || "")) {
+        existing.lastActivityDate = loy.lastActivityDate;
+      }
+    }
+  }
+  state.loyalty = Array.from(loyByKey.values());
+}
+
 function saveState(skipDriveSync) {
   if (isReadOnlyViewer()) {
     updateStorageBanners();
     return;
   }
+  deduplicateWholePortfolio();
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     storageFailed = false;
