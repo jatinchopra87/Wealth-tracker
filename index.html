@@ -500,6 +500,31 @@
 
 <!-- ==================== MODALS ==================== -->
 
+<!-- PDF PASSWORD PROMPT MODAL -->
+<div class="modal-backdrop" id="pdf-password-modal" style="z-index:70;">
+  <div class="modal" style="max-width:440px;">
+    <div class="modal-head">
+      <h3>🔐 Password-Protected PDF</h3>
+      <button type="button" class="btn-sm btn-outline" onclick="cancelPdfPasswordModal()">✕</button>
+    </div>
+    <form class="modal-body" onsubmit="submitPdfPasswordModal(event)">
+      <div class="info-box info-box-amber">
+        <div><strong>File:</strong> <span id="pdf-pwd-file-label">Protected PDF</span></div>
+        <div id="pdf-pwd-retry-note" class="hidden mt-1" style="color:var(--rose);font-weight:700;">Incorrect password. Please try again.</div>
+        <div class="text-xs text-muted mt-1">Enter the document password to unlock and parse its contents automatically.</div>
+      </div>
+      <div class="field">
+        <label for="pdf-pwd-input">PDF Password</label>
+        <input type="password" id="pdf-pwd-input" placeholder="Enter PDF password..." autocomplete="off" />
+      </div>
+      <div class="flex-between">
+        <button type="button" class="btn btn-outline" onclick="cancelPdfPasswordModal()">Skip File</button>
+        <button type="submit" class="btn btn-primary">🔓 Unlock &amp; Parse</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- BULK MULTI-FILE / MIXED FD & SAVINGS IMPORT MODAL -->
 <div class="modal-backdrop" id="bulk-modal">
   <div class="modal" style="max-width:760px;">
@@ -563,7 +588,18 @@
         </div>
       </div>
 
-      <!-- Parsed Items Preview & Quick Edit List -->
+      <!-- Expected Portfolio Reconciliation (17 IDFC FDs + 1 IDFC Savings; 7 IndusInd FDs + 1 IndusInd Savings) -->
+      <div class="info-box info-box-amber" id="bulk-target-reconcile">
+        <div class="flex-between">
+          <strong>Target Portfolio Checklist (24 FDs + 2 Savings)</strong>
+          <span class="badge badge-amber" id="bulk-reconcile-summary">0 / 26 Staged</span>
+        </div>
+        <div class="text-xs mt-1" id="bulk-reconcile-detail">
+          • IDFC FIRST Bank: <strong>17 FDs</strong> + <strong>1 Savings</strong> &nbsp;|&nbsp; • IndusInd Bank: <strong>7 FDs</strong> + <strong>1 Savings</strong>
+        </div>
+      </div>
+
+            <!-- Parsed Items Preview & Quick Edit List -->
       <div id="bulk-preview-section" class="hidden">
         <div class="flex-between" style="margin-bottom:8px;">
           <strong style="font-size:13.5px;" id="bulk-preview-heading">Detected Items (0)</strong>
@@ -2320,9 +2356,58 @@ function loadPdfJsLibrary() {
   return pdfJsLoaderPromise;
 }
 
+let pendingPdfPasswordResolver = null;
+let lastUsedPdfPassword = "";
+
+function promptForPdfPassword(fileLabel, isRetry) {
+  return new Promise((resolve) => {
+    pendingPdfPasswordResolver = resolve;
+    document.getElementById("pdf-pwd-file-label").textContent = fileLabel || "Protected PDF";
+    document.getElementById("pdf-pwd-retry-note").classList.toggle("hidden", !isRetry);
+    const inp = document.getElementById("pdf-pwd-input");
+    inp.value = lastUsedPdfPassword || "";
+    openModal("pdf-password-modal");
+    setTimeout(() => inp.focus(), 60);
+  });
+}
+
+function submitPdfPasswordModal(e) {
+  if (e) e.preventDefault();
+  const pwd = document.getElementById("pdf-pwd-input").value || "";
+  lastUsedPdfPassword = pwd;
+  closeModal("pdf-password-modal");
+  const resolver = pendingPdfPasswordResolver;
+  pendingPdfPasswordResolver = null;
+  if (resolver) resolver(pwd);
+}
+
+function cancelPdfPasswordModal() {
+  closeModal("pdf-password-modal");
+  const resolver = pendingPdfPasswordResolver;
+  pendingPdfPasswordResolver = null;
+  if (resolver) resolver(null);
+}
+
 async function extractTextFromPDFBuffer(arrayBuffer, fileLabel) {
   const pdfjsLib = await loadPdfJsLibrary();
-  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+  const loadingTask = pdfjsLib.getDocument({
+    data: arrayBuffer,
+    password: lastUsedPdfPassword || undefined
+  });
+
+  let passwordAttempts = 0;
+  loadingTask.onPassword = async function(updatePassword, reason) {
+    passwordAttempts++;
+    const isRetry = reason === 2 || passwordAttempts > 1; // 2 = INCORRECT_PASSWORD in PDF.js
+    const pwd = await promptForPdfPassword(fileLabel, isRetry);
+    if (pwd === null) {
+      updatePassword("");
+      return;
+    }
+    setBulkStatus(`Unlocking PDF ${fileLabel}...`);
+    updatePassword(pwd);
+  };
+
   const pdf = await loadingTask.promise;
   const pageTexts = [];
 
@@ -2482,9 +2567,22 @@ function detectBankFromText(text) {
 }
 
 function matchOrSuggestMember(text, fallbackMemberId) {
+  // Match PAN (BAPPC5892Q), Cust ID (5869805762), or Alka Chopra first and auto-create member if needed
+  if (/\bBAPPC5892Q\b/i.test(text) || /5869805762/.test(text) || /alka\s+chopra/i.test(text)) {
+    let alka = state.members.find(m => /alka/i.test(m.name));
+    if (!alka) {
+      alka = { id: "m_alka_" + Date.now(), name: "Alka Chopra", relation: "Mother" };
+      state.members.push(alka);
+    }
+    return alka.id;
+  }
+
   const holderMatch = text.match(/(?:holder\s*name|received\s*from|account\s*holder|customer\s*name|name)\s*[:=\-—|]+\s*([^\r\n|]+)/i);
   if (holderMatch && holderMatch[1]) {
-    const rawHolder = holderMatch[1].replace(/^(?:mr\.?|ms\.?|mrs\.?|shri|smt\.?)\s+/i, "").trim();
+    const rawHolder = holderMatch[1]
+      .split(/[,\r\n]/)[0]
+      .replace(/^(?:ms\.?|mrs\.?|mr\.?|shri|smt\.?)\s+/i, "")
+      .trim();
     if (rawHolder.length >= 2) {
       const existing = state.members.find(m =>
         m.name.toLowerCase().includes(rawHolder.toLowerCase()) ||
@@ -2503,13 +2601,57 @@ function matchOrSuggestMember(text, fallbackMemberId) {
 
 function parseSingleBlockToItem(blockText, fallbackMemberId) {
   const clean = blockText.trim();
-  if (!clean || clean.length < 12) return null;
-  const lower = clean.toLowerCase();
+  if (!clean || clean.length < 8) return null;
 
+  // Handle pipe-delimited Markdown table rows (e.g., | 10238672990 | 18-Jul-2025 | 18-Jul-2028 | 20,00,000.00 | 20,00,000.00 | 7.25% | Senior Citizen - Quarterly Payout |)
+  if (clean.startsWith("|") && !/^\|[\s\-:|]+\|$/.test(clean) && !/Deposit\s*Number/i.test(clean)) {
+    const cols = clean.split("|").map(c => c.trim()).filter((_, idx, arr) => idx > 0 && idx < arr.length - 1);
+    if (cols.length >= 6) {
+      const depNo = cols[0].replace(/[^0-9]/g, "");
+      const startIso = normalizeExtractedDate(cols[1]) || state.trackerDate;
+      const matIso = normalizeExtractedDate(cols[2]);
+      const principal = Number(cols[3].replace(/[^0-9.]/g, "")) || 0;
+      const matVal = Number(cols[4].replace(/[^0-9.]/g, "")) || 0;
+      const rate = Number(cols[5].replace(/[^0-9.]/g, "")) || 7.25;
+      const payoutDesc = cols[6] || "";
+      const isNonCum = /payout|non[-\s]?cum|quarterly|monthly/i.test(payoutDesc);
+      const tenureDays = matIso && matIso > startIso ? daysBetween(startIso, matIso) : 365;
+      const bank = detectBankFromText(clean + " IDFC FIRST Bank");
+      const memberId = matchOrSuggestMember(clean, fallbackMemberId);
+
+      return {
+        uid: "bulk_" + (depNo || Date.now()) + "_" + Math.random().toString(36).slice(2, 5),
+        kind: "FD",
+        memberId,
+        bankCode: bank.code,
+        bankName: bank.name,
+        label: depNo ? `FD ${depNo}` : "Imported FD",
+        principal: Math.round(principal * 100) / 100,
+        rate,
+        startDate: startIso,
+        tenureUnit: "DAYS",
+        tenureVal: Math.min(3650, Math.max(1, tenureDays)),
+        quarterStrategy: /monthly/i.test(payoutDesc) ? "MONTHLY" : (bank.fdStrategy || "BOOKING_ANNIVERSARY"),
+        payoutMode: isNonCum ? "CREDIT_SAVINGS" : "REINVEST",
+        maturityInst: isNonCum ? "CLOSE_TO_SAVINGS" : "RENEW_ALL",
+        receiptOverride: !isNonCum && matVal > principal ? matVal : 0,
+        targetAcctFull: "10085166270",
+        targetTail4: "6270"
+      };
+    }
+  }
+
+  const linesArr = clean.split(/\r?\n/);
   function sameLineVal(rx) {
-    for (const line of clean.split(/\r?\n/)) {
+    for (let i = 0; i < linesArr.length; i++) {
+      const line = linesArr[i];
       const m = line.match(rx);
       if (m && m[1] && m[1].trim()) return m[1].trim();
+      // If label matched at end of line without value after colon/pipe, check next non-empty line
+      if (m && (!m[1] || !m[1].trim()) && i + 1 < linesArr.length) {
+        const nxt = linesArr[i + 1].replace(/^[|:\s\-]+/, "").trim();
+        if (nxt) return nxt;
+      }
     }
     return null;
   }
@@ -2558,7 +2700,7 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     };
   }
 
-  // Otherwise parse as Fixed Deposit
+  // Otherwise parse as Fixed Deposit (keyed uniquely by Deposit / Receipt Number)
   const depNumRaw = sameLineVal(/(?:deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|Ss]{4,18})/i);
   const cleanNum = depNumRaw ? repairNumericToken(depNumRaw).replace(/[^0-9]/g, "") : "";
   const label = cleanNum.length >= 4 ? `FD ${cleanNum}` : "Imported FD";
@@ -2593,9 +2735,9 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
 
   let startDate = state.trackerDate;
   let matDate = null;
-  const startRaw = sameLineVal(/(?:start\s*(?:\/\s*booking)?\s*date|booking\s*date|date\s*of\s*deposit|deposit\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/\.\s]{6,18})/i);
+  const startRaw = sameLineVal(/(?:start\s*(?:\/\s*booking)?\s*date|booking\s*date|date\s*of\s*deposit|deposit\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/.\s]{6,18})/i);
   if (startRaw) startDate = normalizeExtractedDate(startRaw) || startDate;
-  const matRaw = sameLineVal(/(?:date\s*of\s*maturity|maturity\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/\.\s]{6,18})/i);
+  const matRaw = sameLineVal(/(?:date\s*of\s*maturity|maturity\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/.\s]{6,18})/i);
   if (matRaw) matDate = normalizeExtractedDate(matRaw);
 
   const uniqueDates = extractDatesFromText(clean);
@@ -2648,12 +2790,14 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     maturityInst = "RENEW_PRINCIPAL";
   }
 
-  // Target account tail4
-  const acctTargetMatch = clean.match(/(?:transferred\s*to\s*(?:account|a\/c)?|transfer\s*to|credit\s*to\s*(?:account|a\/c)?)\s*[:=\-]?\s*[X*•]*(\d{4,16})/i);
-  const targetTail4 = acctTargetMatch && acctTargetMatch[1] ? acctTargetMatch[1].slice(-4) : "";
+  // Implicit Savings Account Discovery: Transfer To\s+(\d+)
+  const acctTargetMatch = clean.match(/transfer\s+to\s+(\d{4,18})/i)
+    || clean.match(/(?:transferred\s*to\s*(?:account|a\/c)?|transfer\s*to|credit\s*to\s*(?:account|a\/c)?)\s*[:=\-]?\s*[X*•]*(\d{4,18})/i);
+  const targetAcctFull = acctTargetMatch && acctTargetMatch[1] ? acctTargetMatch[1] : "";
+  const targetTail4 = targetAcctFull ? targetAcctFull.slice(-4) : "";
 
   return {
-    uid: "bulk_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+    uid: "bulk_" + (cleanNum || Date.now()) + "_" + Math.random().toString(36).slice(2, 5),
     kind: "FD",
     memberId,
     bankCode: bank.code,
@@ -2668,6 +2812,7 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     payoutMode,
     maturityInst,
     receiptOverride: maturityVal > principal ? maturityVal : 0,
+    targetAcctFull,
     targetTail4
   };
 }
@@ -2681,13 +2826,17 @@ function splitBulkTextIntoBlocks(rawText) {
     return trimmed.split(/^\s*[-=*]{3,}\s*$/m).map(s => s.trim()).filter(Boolean);
   }
 
-  // 2. Split before repeated "Type: Fixed Deposit" / "Type: Savings" / "Fixed Deposit Summary" / "Savings Account Summary" headers
-  const headerSplit = trimmed.split(/(?=(?:^|\n)\s*(?:###\s*)?(?:\d+[\.\)]\s*)?(?:type\s*[:=\-]\s*(?:fixed\s*deposit|fd|savings)|fixed\s*deposit\s*(?:summary|advice|details|#\d)|savings\s*account\s*(?:summary|details|#\d)))/i)
+  // 2. If Markdown table rows exist, return individual table data rows
+  const tableRows = trimmed.split(/\r?\n/).map(l => l.trim()).filter(l => l.startsWith("|") && !/^\|[\s\-:|]+\|$/.test(l) && !/Deposit\s*Number/i.test(l));
+  if (tableRows.length > 1) return tableRows;
+
+  // 3. Split before repeated block/item headers or Deposit Number headers so same-day FDs never merge
+  const headerSplit = trimmed.split(/(?=(?:^|\n)\s*(?:###\s*)?(?:\d+[\.\)]\s*)?(?:type\s*[:=\-]\s*(?:fixed\s*deposit|fd|savings)|fixed\s*deposit\s*(?:summary|advice|details|#\d)|savings\s*account\s*(?:summary|details|#\d)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)\s*[:=]))/i)
     .map(s => s.trim())
     .filter(Boolean);
   if (headerSplit.length > 1) return headerSplit;
 
-  // 3. Otherwise treat as single block
+  // 4. Otherwise treat as single block
   return [trimmed];
 }
 
@@ -2748,8 +2897,21 @@ function renderBulkPreviewList() {
   }
 
   sec.classList.remove("hidden");
+  const fdCnt = bulkDraftItems.filter(x => x.kind === "FD").length;
+  const savCnt = bulkDraftItems.filter(x => x.kind === "SAVINGS").length;
+  const idfcFdCnt = bulkDraftItems.filter(x => x.kind === "FD" && x.bankCode === "IDFC").length;
+  const idfcSavCnt = bulkDraftItems.filter(x => x.kind === "SAVINGS" && x.bankCode === "IDFC").length;
+  const indusFdCnt = bulkDraftItems.filter(x => x.kind === "FD" && x.bankCode === "INDUSIND").length;
+  const indusSavCnt = bulkDraftItems.filter(x => x.kind === "SAVINGS" && x.bankCode === "INDUSIND").length;
+
+  document.getElementById("bulk-reconcile-summary").textContent =
+    `${bulkDraftItems.length} Staged (Target: 24 FDs, 2 Savings)`;
+  document.getElementById("bulk-reconcile-detail").innerHTML =
+    `• IDFC FIRST: <strong>${idfcFdCnt}/17 FDs</strong>, <strong>${idfcSavCnt}/1 Savings</strong> &nbsp;|&nbsp; ` +
+    `• IndusInd: <strong>${indusFdCnt}/7 FDs</strong>, <strong>${indusSavCnt}/1 Savings</strong>`;
+
   document.getElementById("bulk-preview-heading").textContent =
-    `Ready to Import: ${bulkDraftItems.length} Item(s) (${bulkDraftItems.filter(x => x.kind === "FD").length} FD, ${bulkDraftItems.filter(x => x.kind === "SAVINGS").length} Savings)`;
+    `Ready to Import: ${bulkDraftItems.length} Item(s) (${fdCnt} FD, ${savCnt} Savings)`;
 
   const memberOpts = (selId) => state.members.map(m =>
     `<option value="${esc(m.id)}" ${m.id === selId ? "selected" : ""}>${esc(m.name)}</option>`
@@ -2831,10 +2993,25 @@ function commitAllBulkItems() {
     const startDate = item.startDate || state.trackerDate;
     const maturityDate = computeFDMatDate(startDate, item.tenureUnit, item.tenureVal);
 
-    // Match linked savings account by tail4 digits first, then by member
+    // Match linked savings account by tail4 digits first; if missing, auto-create from Transfer To account number
     let linkedSav = item.targetTail4
       ? state.savings.find(s => s.name && s.name.includes(item.targetTail4))
       : null;
+    if (!linkedSav && item.targetTail4) {
+      linkedSav = {
+        id: "sav_auto_" + item.targetTail4 + "_" + Math.random().toString(36).slice(2, 5),
+        memberId: item.memberId,
+        bankCode: item.bankCode || "IDFC",
+        bankName: item.bankName || "IDFC FIRST Bank",
+        name: `Savings ••${item.targetTail4}`,
+        balance: 0,
+        rate: 3.0,
+        freq: "CALENDAR_MONTH",
+        lastCreditedDate: state.trackerDate
+      };
+      state.savings.push(linkedSav);
+      addLedgerEntry(state.trackerDate, item.memberId, "Account Auto-Linked", `Discovered linked savings account ••${item.targetTail4} from FD transfer instruction`, "₹0");
+    }
     if (!linkedSav) {
       linkedSav = state.savings.find(s => s.memberId === item.memberId) || state.savings[0] || null;
     }
