@@ -2420,7 +2420,7 @@ async function extractTextFromPDFBuffer(arrayBuffer, fileLabel) {
       pageTexts.push(strings.join(" "));
     }
   }
-  return pageTexts.join("\n---\n").trim();
+  return pageTexts.join("\n\n").trim();
 }
 
 function extractGoogleDriveFileId(urlOrId) {
@@ -2656,6 +2656,10 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     return null;
   }
 
+  // Ignore pure Terms & Conditions / legal boilerplate blocks that don't have actual account/deposit data
+  const hasAccountOrDepositData = /(?:deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|deposit\s*amount|principal\s*amount|date\s*of\s*deposit|date\s*of\s*maturity|maturity\s*date|available\s*balance|avl\.?\s*bal|closing\s*balance|account\s*(?:no\.?|number)|a\/c\s*(?:no\.?|number)|type\s*[:=\-]\s*(?:fixed\s*deposit|fd|savings))/i.test(clean);
+  if (!hasAccountOrDepositData) return null;
+
   // Classify block: Fixed Deposit vs Savings Account
   const explicitSavings = /type\s*[:=\-]\s*savings|savings\s*account\s*(?:summary|details)?|available\s*balance|avl\.?\s*bal|closing\s*balance/i.test(clean);
   const explicitFD = /type\s*[:=\-]\s*(?:fixed\s*deposit|fd)|fixed\s*deposit|deposit\s*(?:\/\s*receipt)?\s*(?:no|number)|maturity\s*date|date\s*of\s*maturity|tenure|period\s*[:=\-]/i.test(clean);
@@ -2845,9 +2849,17 @@ function parseBulkMixedText(rawText, sourceLabel) {
   const fallbackMemberId = document.getElementById("bulk-default-member").value || state.members[0].id;
   const parsed = [];
 
+  const seenKeys = new Set();
   for (const b of blocks) {
     const item = parseSingleBlockToItem(b, fallbackMemberId);
-    if (item) parsed.push(item);
+    if (!item) continue;
+    const dedupKey = item.kind === "FD"
+      ? "FD:" + (item.label || "").replace(/\s+/g, "").toUpperCase()
+      : "SAV:" + (item.bankCode || "") + ":" + (item.name || "").replace(/\s+/g, "").toUpperCase();
+    if (dedupKey.endsWith(":FD") || dedupKey.endsWith(":IMPORTEDFD") || !seenKeys.has(dedupKey)) {
+      if (!dedupKey.endsWith(":FD") && !dedupKey.endsWith(":IMPORTEDFD")) seenKeys.add(dedupKey);
+      parsed.push(item);
+    }
   }
 
   bulkDraftItems = parsed;
