@@ -2799,13 +2799,20 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     const rates = extractInterestRates(clean, 1.0, 12.0);
     const rate = rates.length ? rates[0] : 3.0;
 
+    const fullAcctMatch = clean.match(/(?:account\s*(?:number|no\.?)|a\/c|acct)\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*([A-Za-z0-9X*•\-]{4,22})/i)
+      || clean.match(/account\s*no\.[\s\S]{0,80}?\b([0-9X*•]{5,20})\b/i);
+    const accountNumber = fullAcctMatch && fullAcctMatch[1]
+      ? fullAcctMatch[1].trim()
+      : (tail4 ? `••${tail4}` : `${bank.code}-SAV`);
+
     return {
-      uid: "bulk_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      uid: newId("bulk"),
       kind: "SAVINGS",
       memberId,
       bankCode: bank.code,
       bankName: bank.name,
-      name,
+      accountNumber,
+      name: tail4 ? `Savings ••${tail4}` : `Savings (${accountNumber})`,
       balance: Math.round(balance * 100) / 100,
       rate,
       freq: bank.savFreq || "CALENDAR_QUARTER"
@@ -2911,13 +2918,16 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
   const targetAcctFull = acctTargetMatch && acctTargetMatch[1] ? acctTargetMatch[1] : "";
   const targetTail4 = targetAcctFull ? targetAcctFull.slice(-4) : "";
 
+  const depositNumber = rawDepToken ? rawDepToken.replace(/[^A-Za-z0-9X*•]/g, "") : (cleanNum || "UNSPECIFIED");
+
   return {
-    uid: "bulk_" + (cleanNum || Date.now()) + "_" + Math.random().toString(36).slice(2, 5),
+    uid: newId("bulk"),
     kind: "FD",
     memberId,
     bankCode: bank.code,
     bankName: bank.name,
-    label,
+    accountNumber: depositNumber,
+    label: cleanNum.length >= 4 ? `FD ${cleanNum}` : (depositNumber !== "UNSPECIFIED" ? `FD ${depositNumber}` : "Imported FD"),
     principal: Math.round(principal * 100) / 100,
     rate,
     startDate,
@@ -2936,21 +2946,21 @@ function splitBulkTextIntoBlocks(rawText) {
   const trimmed = (rawText || "").trim();
   if (!trimmed) return [];
 
-  // 1. First split by explicit separator lines (---, ===, ***), then sub-split each section if it holds multiple items
-  const coarseSections = /^\s*[-=*]{3,}\s*$/m.test(trimmed)
-    ? trimmed.split(/^\s*[-=*]{3,}\s*$/m).map(s => s.trim()).filter(Boolean)
-    : [trimmed];
+  // Strip standalone Terms & Conditions / safety footer blocks that follow advices
+  const stripped = trimmed.replace(/\n\s*Terms and Conditions\b[\s\S]*?(?=(?:\n\s*---|\n\s*(?:Mode of operations|FIXED DEPOSIT ADVICE|STATEMENT OF ACCOUNT|Account Statement)\b|$))/gi, "\n");
+
+  const coarseSections = /^\s*[-=*]{3,}\s*$/m.test(stripped)
+    ? stripped.split(/^\s*[-=*]{3,}\s*$/m).map(s => s.trim()).filter(Boolean)
+    : [stripped];
 
   const finalBlocks = [];
   for (const sec of coarseSections) {
-    // 2. If Markdown table rows exist in this section, extract each data row
     const tableRows = sec.split(/\r?\n/).map(l => l.trim()).filter(l => l.startsWith("|") && !/^\|[\s\-:|]+\|$/.test(l) && !/Deposit\s*Number/i.test(l));
     if (tableRows.length > 1) {
       finalBlocks.push(...tableRows);
       continue;
     }
 
-    // 3. Split before repeated block/item headers or Deposit/FD Number headers so multi-FD PDFs never merge
     const headerSplit = sec.split(/(?=(?:^|\n)\s*(?:###\s*)?(?:\*\*)?(?:\d+[\.\)]\s*)?(?:type\s*[:=\-]\s*(?:fixed\s*deposit|fd|savings)|fixed\s*deposit\s*(?:summary|advice|details|receipt|#\d)|savings\s*account\s*(?:summary|details|#\d)|(?:fixed\s*)?deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)\s*[:=]))/i)
       .map(s => s.trim())
       .filter(Boolean);
@@ -2972,11 +2982,13 @@ function parseBulkMixedText(rawText, sourceLabel) {
   for (const b of blocks) {
     const item = parseSingleBlockToItem(b, fallbackMemberId);
     if (!item) continue;
+    if (item.kind === "FD" && (!item.principal || item.principal <= 0)) continue;
+    const acctKey = normalizeAssetKey(item.accountNumber || item.label || item.name);
     const dedupKey = item.kind === "FD"
-      ? "FD:" + (item.label || "").replace(/\s+/g, "").toUpperCase()
-      : "SAV:" + (item.bankCode || "") + ":" + (item.name || "").replace(/\s+/g, "").toUpperCase();
-    if (dedupKey.endsWith(":FD") || dedupKey.endsWith(":IMPORTEDFD") || !seenKeys.has(dedupKey)) {
-      if (!dedupKey.endsWith(":FD") && !dedupKey.endsWith(":IMPORTEDFD")) seenKeys.add(dedupKey);
+      ? `FD:${item.bankCode || ""}:${acctKey}`
+      : `SAV:${item.bankCode || ""}:${acctKey}`;
+    if (!seenKeys.has(dedupKey)) {
+      seenKeys.add(dedupKey);
       parsed.push(item);
     }
   }
@@ -3058,7 +3070,7 @@ function renderBulkPreviewList() {
           </div>
           <div class="form-grid mt-2" style="grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;">
             <div class="field"><label>Member</label><select onchange="updateBulkDraftField('${esc(item.uid)}','memberId',this.value)">${memberOpts(item.memberId)}</select></div>
-            <div class="field"><label>Account Label</label><input type="text" value="${esc(item.name)}" onchange="updateBulkDraftField('${esc(item.uid)}','name',this.value)" /></div>
+            <div class="field"><label>Account #</label><input type="text" value="${esc(item.accountNumber || item.name)}" onchange="updateBulkDraftField('${esc(item.uid)}','accountNumber',this.value);updateBulkDraftField('${esc(item.uid)}','name',this.value)" /></div>
             <div class="field"><label>Balance (₹)</label><input type="number" step="0.01" value="${item.balance}" onchange="updateBulkDraftField('${esc(item.uid)}','balance',this.value)" /></div>
             <div class="field"><label>Rate (%)</label><input type="number" step="0.01" value="${item.rate}" onchange="updateBulkDraftField('${esc(item.uid)}','rate',this.value)" /></div>
           </div>
@@ -3079,7 +3091,7 @@ function renderBulkPreviewList() {
         </div>
         <div class="form-grid mt-2" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;">
           <div class="field"><label>Member</label><select onchange="updateBulkDraftField('${esc(item.uid)}','memberId',this.value)">${memberOpts(item.memberId)}</select></div>
-          <div class="field"><label>FD Label</label><input type="text" value="${esc(item.label)}" onchange="updateBulkDraftField('${esc(item.uid)}','label',this.value)" /></div>
+          <div class="field"><label>Deposit / A/c #</label><input type="text" value="${esc(item.accountNumber || item.label)}" onchange="updateBulkDraftField('${esc(item.uid)}','accountNumber',this.value);updateBulkDraftField('${esc(item.uid)}','label',this.value)" /></div>
           <div class="field"><label>Principal (₹)</label><input type="number" step="0.01" value="${item.principal}" onchange="updateBulkDraftField('${esc(item.uid)}','principal',this.value)" /></div>
           <div class="field"><label>Rate (%)</label><input type="number" step="0.01" value="${item.rate}" onchange="updateBulkDraftField('${esc(item.uid)}','rate',this.value)" /></div>
           <div class="field"><label>Start Date</label><input type="date" value="${esc(item.startDate)}" onchange="updateBulkDraftField('${esc(item.uid)}','startDate',this.value)" /></div>
@@ -3121,11 +3133,13 @@ function commitAllBulkItems() {
       addLedgerEntry(state.trackerDate, existingSav.memberId, "Account Updated (Bulk)", `Updated ${existingSav.bankName} (${existingSav.name})`, formatINR(existingSav.balance));
       savUpdated++;
     } else {
+      const acctNum = (item.accountNumber || cleanName).trim();
       const newSav = {
-        id: "sav_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+        id: newId("sav"),
         memberId: item.memberId,
         bankCode: item.bankCode,
         bankName: item.bankName,
+        accountNumber: acctNum,
         name: cleanName,
         balance: cleanBalance,
         rate: cleanRate,
@@ -3199,11 +3213,13 @@ function commitAllBulkItems() {
       if (outcome === "SKIPPED") fdSkipped++;
       else fdUpdated++;
     } else {
+      const depNum = (item.accountNumber || cleanLabel).trim();
       const newFD = {
         id: newId("fd"),
         memberId: item.memberId,
         bankCode: item.bankCode,
         bankName: item.bankName,
+        accountNumber: depNum,
         label: cleanLabel,
         principal,
         currentValue: principal,
@@ -5447,7 +5463,7 @@ function renderFDs(fdList) {
         </div>
 
         <div class="mt-2">
-          <div class="font-bold" style="font-size:15px;">${esc(fd.bankName)} — ${esc(fd.label)}</div>
+          <div class="font-bold" style="font-size:15px;">${esc(fd.bankName)} — ${esc(fd.label)} <span class="text-xs text-muted">(A/c: ${esc(fd.accountNumber || fd.label)})</span></div>
           <div class="text-xs text-muted mt-1">
             Principal: <strong>${formatINR(fd.principal)}</strong> • Rate: <strong>${fd.rate}% p.a.</strong> •
             Total Interest Credited: <strong>${formatINR(fd.totalCreditedInterest || 0)}</strong>
@@ -5504,7 +5520,7 @@ function renderSavings(savList) {
         </div>
         <div class="mt-2">
           <div class="font-bold" style="font-size:15px;">${esc(sav.bankName)}</div>
-          <div class="text-xs text-muted">${esc(sav.name)}</div>
+          <div class="text-xs text-muted">${esc(sav.name)} • A/c: <strong>${esc(sav.accountNumber || sav.name)}</strong></div>
         </div>
         <div class="info-box mt-2 text-xs">
           <div>Rate: <strong>${sav.rate}% p.a.</strong> • Credits: <strong>${sav.freq === "CALENDAR_MONTH" ? "Month-End" : "Calendar Quarter-End"}</strong></div>
