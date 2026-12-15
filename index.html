@@ -1822,7 +1822,7 @@ function normalizeExtractedDate(raw) {
 
 function extractDatesFromText(text) {
   const tokens = [
-    ...text.matchAll(/\b(?:\d{1,2}[-\/\.](?:\d{1,2}|[A-Za-z]{3,9})[-\/\.](?:20\d{2}|\d{2})|20\d{2}[-\/\.]\d{1,2}[-\/\.]\d{1,2})\b/g)
+    ...text.matchAll(/\b(?:\d{1,2}[-\/\.\s]+(?:\d{1,2}|[A-Za-z]{3,9})[-\/\.\s]+(?:20\d{2}|\d{2})|20\d{2}[-\/\.]\d{1,2}[-\/\.]\d{1,2})\b/g)
   ].map(m => normalizeExtractedDate(m[0])).filter(Boolean);
   return [...new Set(tokens)].sort();
 }
@@ -1946,12 +1946,17 @@ function parseAndFillFDText(text, sourceLabel) {
     }
   }
 
-  // Helper: find value on the SAME line after a label (allows optional parenthetical notes like "(INR)" or "(% p.a.)" before colon)
+  // Helper: find value on the SAME line after a label, falling back to next non-empty line if label is standalone
   function sameLineValue(labelRegex) {
     const lines = text.split(/\r?\n/);
-    for (const line of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       const m = line.match(labelRegex);
       if (m && m[1] && m[1].trim()) return m[1].trim();
+      if (m && (!m[1] || !m[1].trim()) && i + 1 < lines.length) {
+        const nxt = lines[i + 1].replace(/^[|:\s\-]+/, "").trim();
+        if (nxt) return nxt;
+      }
     }
     return null;
   }
@@ -2415,9 +2420,24 @@ async function extractTextFromPDFBuffer(arrayBuffer, fileLabel) {
     setBulkStatus(`Reading PDF ${fileLabel} (page ${p}/${pdf.numPages})...`);
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
-    const strings = content.items.map(it => it.str).filter(Boolean);
-    if (strings.length) {
-      pageTexts.push(strings.join(" "));
+    const lines = [];
+    let currentLine = [];
+    let lastY = null;
+    for (const it of content.items) {
+      const str = (it.str || "").trim();
+      if (!str) continue;
+      const y = Array.isArray(it.transform) ? Math.round(it.transform[5]) : null;
+      if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
+        if (currentLine.length) lines.push(currentLine.join(" "));
+        currentLine = [str];
+      } else {
+        currentLine.push(str);
+      }
+      if (y !== null) lastY = y;
+    }
+    if (currentLine.length) lines.push(currentLine.join(" "));
+    if (lines.length) {
+      pageTexts.push(lines.join("\n"));
     }
   }
   return pageTexts.join("\n\n").trim();
@@ -2488,46 +2508,87 @@ async function importFromGoogleDriveLinks() {
   }
 }
 
+function loadBulkTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (bulkTesseractPromise) return bulkTesseractPromise;
+  bulkTesseractPromise = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    s.async = true;
+    s.onload = () => {
+      if (window.Tesseract) {
+        resolve(window.Tesseract);
+      } else {
+        bulkTesseractPromise = null;
+        reject(new Error("OCR engine unavailable"));
+      }
+    };
+    s.onerror = () => {
+      bulkTesseractPromise = null;
+      reject(new Error("Could not load OCR engine (check internet connection)."));
+    };
+    document.head.appendChild(s);
+  });
+  return bulkTesseractPromise;
+}
+
 async function handleBulkFilesUpload(event) {
   const files = Array.from(event.target.files || []);
   event.target.value = "";
   if (!files.length) return;
 
   const collectedBlocks = [];
+  const fileErrors = [];
 
   for (let idx = 0; idx < files.length; idx++) {
     const file = files[idx];
     const nameLower = (file.name || "").toLowerCase();
     const isPdf = file.type === "application/pdf" || nameLower.endsWith(".pdf");
     const isText = file.type.startsWith("text/") || nameLower.endsWith(".txt") || nameLower.endsWith(".csv");
+    const isImage = file.type.startsWith("image/") || /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(nameLower);
 
     if (isPdf) {
       try {
         const buf = await file.arrayBuffer();
-        const pdfText = await extractTextFromPDFBuffer(buf, file.name);
-        if (pdfText) {
+        const pdfText = await extractTextFromPDFBuffer(buf.slice(0), file.name);
+        if (pdfText && pdfText.length >= 25) {
           collectedBlocks.push(pdfText);
         } else {
-          setBulkStatus(`PDF "${file.name}" had no selectable text (scanned image PDF). Opening OCR on page 1...`);
+          setBulkStatus(`PDF "${file.name}" (${idx + 1}/${files.length}) appears scanned — running OCR across pages...`);
           const Tesseract = await loadBulkTesseract();
           const pdfjsLib = await loadPdfJsLibrary();
-          const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-          const page = await pdf.getPage(1);
-          const vp = page.getViewport({ scale: 2.0 });
-          const c = document.createElement("canvas");
-          c.width = vp.width; c.height = vp.height;
-          await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
-          const res = await Tesseract.recognize(c, "eng", { tessedit_pageseg_mode: "6" });
-          if (res?.data?.text?.trim()) collectedBlocks.push(res.data.text.trim());
+          const pdf = await pdfjsLib.getDocument({ data: buf.slice(0), password: lastUsedPdfPassword || undefined }).promise;
+          const ocrPages = [];
+          for (let p = 1; p <= pdf.numPages; p++) {
+            setBulkStatus(`OCR scanning PDF "${file.name}" page ${p}/${pdf.numPages}...`);
+            const page = await pdf.getPage(p);
+            const vp = page.getViewport({ scale: 2.0 });
+            const c = document.createElement("canvas");
+            c.width = vp.width;
+            c.height = vp.height;
+            await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+            const res = await Tesseract.recognize(c, "eng", { tessedit_pageseg_mode: "6" });
+            if (res?.data?.text?.trim()) ocrPages.push(res.data.text.trim());
+          }
+          if (ocrPages.length) {
+            collectedBlocks.push(ocrPages.join("\n---\n"));
+          } else {
+            fileErrors.push(`${file.name}: no text detected`);
+          }
         }
       } catch (err) {
+        fileErrors.push(`${file.name}: ${err.message}`);
         setBulkStatus(`PDF error on ${file.name}: ${err.message}`);
       }
     } else if (isText) {
-      setBulkStatus(`Reading text file ${idx + 1}/${files.length}: ${file.name}...`);
-      const txt = await file.text();
-      if (txt.trim()) collectedBlocks.push(txt.trim());
-    } else if (file.type.startsWith("image/")) {
+      try {
+        setBulkStatus(`Reading text file ${idx + 1}/${files.length}: ${file.name}...`);
+        const txt = await file.text();
+        if (txt.trim()) collectedBlocks.push(txt.trim());
+      } catch (err) {
+        fileErrors.push(`${file.name}: ${err.message}`);
+      }
+    } else if (isImage) {
       setBulkStatus(`Scanning image ${idx + 1}/${files.length} (${file.name})...`);
       try {
         const Tesseract = await loadBulkTesseract();
@@ -2539,10 +2600,16 @@ async function handleBulkFilesUpload(event) {
         });
         const result = await Tesseract.recognize(dataUrl, "eng", { tessedit_pageseg_mode: "6" });
         const ocrTxt = (result?.data?.text || "").trim();
-        if (ocrTxt) collectedBlocks.push(ocrTxt);
+        if (ocrTxt) {
+          collectedBlocks.push(ocrTxt);
+        } else {
+          fileErrors.push(`${file.name}: no text detected`);
+        }
       } catch (err) {
-        collectedBlocks.push(`/* Could not scan ${file.name}: ${err.message} */`);
+        fileErrors.push(`${file.name}: ${err.message}`);
       }
+    } else {
+      fileErrors.push(`${file.name}: unsupported file format`);
     }
   }
 
@@ -2551,9 +2618,10 @@ async function handleBulkFilesUpload(event) {
   ta.value = ta.value.trim() ? (ta.value.trim() + "\n---\n" + combined) : combined;
 
   if (combined.trim()) {
-    parseBulkMixedText(ta.value, `${files.length} uploaded file(s)`);
+    const labelSuffix = fileErrors.length ? ` (${fileErrors.length} file(s) had warnings: ${fileErrors.join("; ")})` : "";
+    parseBulkMixedText(ta.value, `${collectedBlocks.length}/${files.length} uploaded file(s)${labelSuffix}`);
   } else {
-    setBulkStatus("No readable text extracted from selected files.");
+    setBulkStatus(`No readable text extracted from ${files.length} file(s).${fileErrors.length ? " Errors: " + fileErrors.join("; ") : ""}`);
   }
 }
 
@@ -2656,14 +2724,16 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     return null;
   }
 
-  // Classify strictly by Account Type / Type / Deposit Type identifier (including columnar IndusInd & IDFC advices)
+  // Classify by Account Type / Deposit Type / structural cues (supports advices, statements & summaries)
   const accountTypeVal = (sameLineVal(/(?:account\s*type|deposit\s*type|type)\b\s*[:=\-—|]*\s*([^\r\n|]+)/i) || "").toLowerCase();
   const hasSavingsAccountType = /\bsavings\b/.test(accountTypeVal)
     || /account\s*type\b\s*[:=\-—|]*\s*savings/i.test(clean)
     || /savings\s*account\s*(?:summary|details)|transaction\s*history\s*for\s*savings\s*account|indus\s*pioneer/i.test(clean);
-  const hasFDAccountType = /\b(?:fixed\s*deposit|fd)\b/.test(accountTypeVal)
-    || /fixed\s*deposit\s*advice/i.test(clean)
-    || /deposit\s*type\b[\s\S]{0,40}?\b(?:fixed\s*deposit|fd)\b/i.test(clean);
+  const hasFDAccountType = /\b(?:fixed\s*deposit|fd|term\s*deposit|stdr|tdr)\b/.test(accountTypeVal)
+    || /fixed\s*deposit\s*(?:advice|summary|details|receipt)?/i.test(clean)
+    || /deposit\s*type\b[\s\S]{0,40}?\b(?:fixed\s*deposit|fd|term\s*deposit)\b/i.test(clean)
+    || (/(?:deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number)|receipt\s*(?:no\.?|number))/i.test(clean)
+        && /(?:maturity\s*date|date\s*of\s*maturity|principal|deposit\s*amount)/i.test(clean));
 
   const isSavings = hasSavingsAccountType && !hasFDAccountType;
   const isFD = hasFDAccountType && !hasSavingsAccountType;
@@ -2842,23 +2912,31 @@ function splitBulkTextIntoBlocks(rawText) {
   const trimmed = (rawText || "").trim();
   if (!trimmed) return [];
 
-  // 1. Split by explicit separator lines (---, ===, ***)
-  if (/^\s*[-=*]{3,}\s*$/m.test(trimmed)) {
-    return trimmed.split(/^\s*[-=*]{3,}\s*$/m).map(s => s.trim()).filter(Boolean);
+  // 1. First split by explicit separator lines (---, ===, ***), then sub-split each section if it holds multiple items
+  const coarseSections = /^\s*[-=*]{3,}\s*$/m.test(trimmed)
+    ? trimmed.split(/^\s*[-=*]{3,}\s*$/m).map(s => s.trim()).filter(Boolean)
+    : [trimmed];
+
+  const finalBlocks = [];
+  for (const sec of coarseSections) {
+    // 2. If Markdown table rows exist in this section, extract each data row
+    const tableRows = sec.split(/\r?\n/).map(l => l.trim()).filter(l => l.startsWith("|") && !/^\|[\s\-:|]+\|$/.test(l) && !/Deposit\s*Number/i.test(l));
+    if (tableRows.length > 1) {
+      finalBlocks.push(...tableRows);
+      continue;
+    }
+
+    // 3. Split before repeated block/item headers or Deposit/FD Number headers so multi-FD PDFs never merge
+    const headerSplit = sec.split(/(?=(?:^|\n)\s*(?:###\s*)?(?:\*\*)?(?:\d+[\.\)]\s*)?(?:type\s*[:=\-]\s*(?:fixed\s*deposit|fd|savings)|fixed\s*deposit\s*(?:summary|advice|details|receipt|#\d)|savings\s*account\s*(?:summary|details|#\d)|(?:fixed\s*)?deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)\s*[:=]))/i)
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (headerSplit.length > 1) {
+      finalBlocks.push(...headerSplit);
+    } else {
+      finalBlocks.push(sec);
+    }
   }
-
-  // 2. If Markdown table rows exist, return individual table data rows
-  const tableRows = trimmed.split(/\r?\n/).map(l => l.trim()).filter(l => l.startsWith("|") && !/^\|[\s\-:|]+\|$/.test(l) && !/Deposit\s*Number/i.test(l));
-  if (tableRows.length > 1) return tableRows;
-
-  // 3. Split before repeated block/item headers or Deposit Number headers so same-day FDs never merge
-  const headerSplit = trimmed.split(/(?=(?:^|\n)\s*(?:###\s*)?(?:\d+[\.\)]\s*)?(?:type\s*[:=\-]\s*(?:fixed\s*deposit|fd|savings)|fixed\s*deposit\s*(?:summary|advice|details|#\d)|savings\s*account\s*(?:summary|details|#\d)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)\s*[:=]))/i)
-    .map(s => s.trim())
-    .filter(Boolean);
-  if (headerSplit.length > 1) return headerSplit;
-
-  // 4. Otherwise treat as single block
-  return [trimmed];
+  return finalBlocks;
 }
 
 function parseBulkMixedText(rawText, sourceLabel) {
@@ -3572,27 +3650,31 @@ function normalizeDepositKey(label) {
 function deduplicateWholePortfolio() {
   if (!state || isReadOnlyViewer()) return;
 
-  // 1. Deduplicate Fixed Deposits by normalized deposit number / label (or identical bank + principal + start + maturity)
+  // 1. Deduplicate Fixed Deposits by normalized deposit number / label OR identical bank + principal + start + maturity
   const fdByKey = new Map();
+  const fdAttrSeen = new Map();
   for (const fd of (state.fds || [])) {
     const depKey = normalizeDepositKey(fd.label);
     const isGeneric = !depKey || depKey === "IMPORTEDFD" || depKey === "SCANNEDFD";
-    const key = !isGeneric
-      ? `DEP:${depKey}`
-      : `ATTR:${fd.bankCode || ""}:${Number(fd.principal || 0)}:${fd.startDate || ""}:${fd.maturityDate || ""}`;
+    const attrKey = `ATTR:${fd.bankCode || ""}:${Number(fd.principal || 0)}:${fd.startDate || ""}:${fd.maturityDate || ""}`;
+    const key = !isGeneric ? `DEP:${depKey}` : attrKey;
 
-    const existing = fdByKey.get(key);
+    const existing = fdByKey.get(key) || (isGeneric ? null : fdAttrSeen.get(attrKey));
     if (!existing) {
       fdByKey.set(key, fd);
+      if (!isGeneric) fdAttrSeen.set(attrKey, fd);
     } else {
-      const curScore = (fd.status === "ACTIVE" ? 1000000000 : 0) + Number(fd.currentValue || fd.principal || 0);
-      const prevScore = (existing.status === "ACTIVE" ? 1000000000 : 0) + Number(existing.currentValue || existing.principal || 0);
-      if (curScore >= prevScore) {
-        fdByKey.set(key, Object.assign({}, existing, fd, { id: existing.id }));
-      }
+      const merged = Object.assign({}, existing, fd, { id: existing.id });
+      if (normalizeDepositKey(existing.label) && isGeneric) merged.label = existing.label;
+      const existingDepKey = normalizeDepositKey(merged.label);
+      const targetKey = existingDepKey && existingDepKey !== "IMPORTEDFD" && existingDepKey !== "SCANNEDFD"
+        ? `DEP:${existingDepKey}`
+        : attrKey;
+      fdByKey.set(targetKey, merged);
+      fdAttrSeen.set(attrKey, merged);
     }
   }
-  state.fds = Array.from(fdByKey.values());
+  state.fds = Array.from(new Set(fdByKey.values()));
 
   // 2. Deduplicate Savings Accounts by bank + tail digits / normalized name
   const savByKey = new Map();
@@ -4079,12 +4161,10 @@ function advanceDemoDays(days) {
 function setDemoDate(newISO) {
   if (!newISO) return;
   if (!state.demoMode) state.demoMode = true;
-  if (newISO >= state.trackerDate) {
-    state.trackerDate = newISO;
-    syncAllUpToTrackerDate();
-    saveState();
-    renderAll();
-  }
+  state.trackerDate = newISO;
+  syncAllUpToTrackerDate();
+  saveState();
+  renderAll();
 }
 
 function resetToToday() {
@@ -4240,12 +4320,18 @@ function saveSavingsAccount(e) {
       Object.assign(existing, { memberId, bankCode, bankName, name, balance, rate, freq });
     }
   } else {
-    state.savings.push({
-      id: "sav_" + Date.now(),
-      memberId, bankCode, bankName, name, balance, rate, freq,
-      lastCreditedDate: state.trackerDate
-    });
-    addLedgerEntry(state.trackerDate, memberId, "Account Added", `Added ${bankName} (${name})`, formatINR(balance));
+    const dupSav = findExistingSavingsMatch({ bankCode, bankName, name });
+    if (dupSav) {
+      Object.assign(dupSav, { memberId, bankCode, bankName, name, balance, rate, freq });
+      addLedgerEntry(state.trackerDate, memberId, "Account Updated", `Updated existing ${bankName} (${name})`, formatINR(balance));
+    } else {
+      state.savings.push({
+        id: "sav_" + Date.now(),
+        memberId, bankCode, bankName, name, balance, rate, freq,
+        lastCreditedDate: state.trackerDate
+      });
+      addLedgerEntry(state.trackerDate, memberId, "Account Added", `Added ${bankName} (${name})`, formatINR(balance));
+    }
   }
   saveState();
   closeModal("savings-modal");
@@ -4458,23 +4544,45 @@ function saveFixedDeposit(e) {
     const isPast = startDate < state.trackerDate;
     const pastMode = isPast ? document.getElementById("fd-past-mode").value : "BACKFILL";
 
-    const newFD = {
-      id: "fd_" + Date.now(),
-      memberId, bankCode, bankName, label,
-      principal,
-      currentValue: principal,
-      totalCreditedInterest: 0,
-      rate, startDate, tenureUnit, tenureVal, maturityDate,
-      quarterStrategy, payoutMode, maturityInst, linkedSavingsId,
-      receiptOverride,
-      status: "ACTIVE",
-      needsRateCheck: false,
-      lastCreditedDate: pastMode === "FROM_TODAY" ? state.trackerDate : startDate
-    };
-    state.fds.push(newFD);
-    addLedgerEntry(state.trackerDate, memberId, "FD Booked", `${bankName} — ${label} @ ${rate}% (${pastMode === "FROM_TODAY" ? "tracked from today" : "from " + startDate})`, formatINR(principal));
-    if (pastMode === "BACKFILL") {
-      processFDUpTo(newFD, state.trackerDate);
+    const dupFD = findExistingFDMatch({ label }) || state.fds.find(f =>
+      f.bankCode === bankCode && Number(f.principal) === principal && f.startDate === startDate && f.maturityDate === maturityDate
+    );
+    if (dupFD) {
+      Object.assign(dupFD, {
+        memberId, bankCode, bankName, label, principal, rate, startDate,
+        tenureUnit, tenureVal, maturityDate, quarterStrategy,
+        payoutMode, maturityInst, linkedSavingsId, receiptOverride,
+        status: "ACTIVE", needsRateCheck: false
+      });
+      if (pastMode === "BACKFILL") {
+        dupFD.currentValue = principal;
+        dupFD.totalCreditedInterest = 0;
+        dupFD.lastCreditedDate = startDate;
+        processFDUpTo(dupFD, state.trackerDate);
+      } else {
+        dupFD.currentValue = principal;
+        dupFD.lastCreditedDate = state.trackerDate;
+      }
+      addLedgerEntry(state.trackerDate, memberId, "FD Updated", `Updated existing ${bankName} — ${label} @ ${rate}%`, formatINR(principal));
+    } else {
+      const newFD = {
+        id: "fd_" + Date.now(),
+        memberId, bankCode, bankName, label,
+        principal,
+        currentValue: principal,
+        totalCreditedInterest: 0,
+        rate, startDate, tenureUnit, tenureVal, maturityDate,
+        quarterStrategy, payoutMode, maturityInst, linkedSavingsId,
+        receiptOverride,
+        status: "ACTIVE",
+        needsRateCheck: false,
+        lastCreditedDate: pastMode === "FROM_TODAY" ? state.trackerDate : startDate
+      };
+      state.fds.push(newFD);
+      addLedgerEntry(state.trackerDate, memberId, "FD Booked", `${bankName} — ${label} @ ${rate}% (${pastMode === "FROM_TODAY" ? "tracked from today" : "from " + startDate})`, formatINR(principal));
+      if (pastMode === "BACKFILL") {
+        processFDUpTo(newFD, state.trackerDate);
+      }
     }
   }
 
@@ -4628,22 +4736,37 @@ function saveLoyaltyWallet(e) {
       processLoyaltyWalletUpTo(wallet, state.trackerDate);
     }
   } else {
-    const newWallet = {
-      id: "loy_" + Date.now(),
-      memberId, programCode, programName, tier, inrPerPoint,
-      lastActivityDate: activityDate,
-      birthMonth,
-      policyOverride,
-      batches: newTotalPts > 0 ? [{
-        id: "b_" + Date.now(),
-        earnedDate: activityDate,
-        points: newTotalPts,
-        expired: false
-      }] : []
-    };
-    processLoyaltyWalletUpTo(newWallet, state.trackerDate);
-    state.loyalty.push(newWallet);
-    addLedgerEntry(state.trackerDate, memberId, "Loyalty Added", `Added ${programName} (${newTotalPts.toLocaleString("en-IN")} pts)`, `${newTotalPts.toLocaleString("en-IN")} pts`);
+    const dupLoy = state.loyalty.find(l => l.memberId === memberId && l.programCode === programCode && l.tier === tier);
+    if (dupLoy) {
+      Object.assign(dupLoy, { programName, inrPerPoint, lastActivityDate: activityDate, birthMonth, policyOverride });
+      if (newTotalPts > 0) {
+        dupLoy.batches.push({
+          id: "b_" + Date.now(),
+          earnedDate: activityDate,
+          points: newTotalPts,
+          expired: false
+        });
+      }
+      processLoyaltyWalletUpTo(dupLoy, state.trackerDate);
+      addLedgerEntry(state.trackerDate, memberId, "Loyalty Merged", `Merged +${newTotalPts.toLocaleString("en-IN")} pts into ${programName}`, `+${newTotalPts.toLocaleString("en-IN")} pts`);
+    } else {
+      const newWallet = {
+        id: "loy_" + Date.now(),
+        memberId, programCode, programName, tier, inrPerPoint,
+        lastActivityDate: activityDate,
+        birthMonth,
+        policyOverride,
+        batches: newTotalPts > 0 ? [{
+          id: "b_" + Date.now(),
+          earnedDate: activityDate,
+          points: newTotalPts,
+          expired: false
+        }] : []
+      };
+      processLoyaltyWalletUpTo(newWallet, state.trackerDate);
+      state.loyalty.push(newWallet);
+      addLedgerEntry(state.trackerDate, memberId, "Loyalty Added", `Added ${programName} (${newTotalPts.toLocaleString("en-IN")} pts)`, `${newTotalPts.toLocaleString("en-IN")} pts`);
+    }
   }
 
   saveState();
@@ -5108,7 +5231,8 @@ function renderFDs(fdList) {
   container.innerHTML = fdList.map(fd => {
     const linkedSav = getActiveState().savings.find(s => s.id === fd.linkedSavingsId);
     const daysToMat = daysBetween(getActiveState().trackerDate, fd.maturityDate);
-    const pendingDays = fd.status === "ACTIVE" ? Math.max(0, daysBetween(fd.lastCreditedDate, Math.min(getActiveState().trackerDate, fd.maturityDate))) : 0;
+    const capDate = getActiveState().trackerDate < fd.maturityDate ? getActiveState().trackerDate : fd.maturityDate;
+    const pendingDays = fd.status === "ACTIVE" ? Math.max(0, daysBetween(fd.lastCreditedDate, capDate)) : 0;
     const stratLabel = fd.quarterStrategy === "CALENDAR_QUARTER" ? "Calendar Quarter-End"
       : fd.quarterStrategy === "BOOKING_ANNIVERSARY" ? "Booking-Date Quarter"
       : fd.quarterStrategy === "MONTHLY" ? "Monthly" : "At Maturity";
