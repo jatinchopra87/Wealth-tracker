@@ -1980,13 +1980,13 @@ function parseAndFillFDText(text, sourceLabel) {
     return null;
   }
 
-  // 2. Deposit / Receipt Number (handles "Deposit/Receipt number: 10247527339", "Deposit Number : ...", "FD No: ...")
-  const depNumRaw = sameLineValue(/(?:deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|Ss]{4,18})/i);
+  // 2. Deposit / Receipt Number (require explicit No/Number/# and at least 4 digits so "FD - Senior" never matches)
+  const depNumRaw = sameLineValue(/(?:fixed\s*deposit\s*(?:no\.?|number|#)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|#|a\/c|acct)|receipt\s*(?:no\.?|number|#))\s*(?:\([^)]*\))?\s*[:=|]+\s*([A-Za-z0-9X*•]*\d{4}[A-Za-z0-9X*•]*)/i);
   if (depNumRaw) {
-    const cleanNum = repairNumericToken(depNumRaw).replace(/[^0-9]/g, "");
-    if (cleanNum.length >= 4) {
-      document.getElementById("fd-label").value = `FD ${cleanNum}`;
-      detected.push(`Deposit #: ${cleanNum}`);
+    const cleanToken = depNumRaw.trim().split(/\s+/)[0].replace(/[^A-Za-z0-9X*•]/g, "");
+    if (/\d{4}/.test(cleanToken)) {
+      document.getElementById("fd-label").value = `FD ${cleanToken}`;
+      detected.push(`Deposit #: ${cleanToken}`);
     }
   } else if (!document.getElementById("fd-label").value.trim()) {
     document.getElementById("fd-label").value = "Scanned FD";
@@ -2874,8 +2874,8 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     };
   }
 
-  // Parse Fixed Deposit
-  const depNumRaw = sameLineVal(/(?:fixed\s*deposit\s*(?:no\.?|number|#)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\b\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([A-Za-z0-9X*•]{4,22})/i);
+  // Parse Fixed Deposit (require explicit No/Number/#/A/c and at least 4 digits so "FD - Senior Citizen" never matches)
+  const depNumRaw = sameLineVal(/(?:fixed\s*deposit\s*(?:no\.?|number|#)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|#|a\/c|acct)|receipt\s*(?:no\.?|number|#))\s*(?:\([^)]*\))?\s*[:=|]+\s*([A-Za-z0-9X*•]*\d{4}[A-Za-z0-9X*•]*)/i);
   const rawDepToken = depNumRaw ? depNumRaw.trim().split(/\s+/)[0] : "";
   const depositNumber = rawDepToken ? rawDepToken.replace(/[^A-Za-z0-9X*•]/g, "") : "";
   const cleanNum = depositNumber ? repairNumericToken(depositNumber).replace(/[^A-Za-z0-9]/g, "") : "";
