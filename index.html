@@ -336,6 +336,7 @@
   <div id="backup-reminder-banner" class="banner banner-amber hidden"></div>
   <div id="renewal-alert-banner" class="banner banner-blue hidden"></div>
   <div id="readonly-viewer-banner" class="banner banner-violet hidden" style="background:var(--violet-bg);border-color:var(--violet-border);color:#4c1d95;"></div>
+  <div id="drive-conflict-banner" class="banner banner-amber hidden"></div>
 
   <!-- Collapsible Demo Time-Travel Simulator -->
   <div id="demo-bar" class="demo-bar hidden">
@@ -1821,9 +1822,14 @@ function normalizeExtractedDate(raw) {
 }
 
 function extractDatesFromText(text) {
-  const tokens = [
-    ...text.matchAll(/\b(?:\d{1,2}[-\/\.\s]+(?:\d{1,2}|[A-Za-z]{3,9})[-\/\.\s]+(?:20\d{2}|\d{2})|20\d{2}[-\/\.]\d{1,2}[-\/\.]\d{1,2})\b/g)
-  ].map(m => normalizeExtractedDate(m[0])).filter(Boolean);
+  const tokens = [];
+  for (const m of text.matchAll(/\b(?:\d{1,2}[-\/.](?:\d{1,2}|[A-Za-z]{3,9})[-\/.](?:20\d{2}|\d{2})|\d{1,2}[ \t]+[A-Za-z]{3,9}[ \t,]+(?:20\d{2}|\d{2})|20\d{2}[-\/.]\d{1,2}[-\/.]\d{1,2})\b/g)) {
+    const raw = m[0];
+    // Reject cross-line matches or "12 months 15" style tokens
+    if (/[\r\n]/.test(raw) || /\b(?:months?|mos?|years?|yrs?|days?|dys?)\b/i.test(raw)) continue;
+    const norm = normalizeExtractedDate(raw);
+    if (norm) tokens.push(norm);
+  }
   return [...new Set(tokens)].sort();
 }
 
@@ -1946,16 +1952,29 @@ function parseAndFillFDText(text, sourceLabel) {
     }
   }
 
-  // Helper: find value on the SAME line after a label, falling back to next non-empty line if label is standalone
+  function looksLikeAnotherLabel(candidate) {
+    if (!candidate) return true;
+    const t = candidate.trim();
+    if (/^(?:type|account\s*type|deposit\s*type|bank(?:\s*name)?|holder(?:\s*name)?|customer\s*name|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number)?|receipt\s*(?:no\.?|number)?|principal|deposit\s*amount|interest\s*rate|rate\s*of\s*interest|start\s*date|booking\s*date|date\s*of\s*deposit|tenure|period|maturity\s*date|date\s*of\s*maturity|maturity\s*(?:value|amount)|balance|available\s*balance|closing\s*balance)\s*[:=\-—|]*$/i.test(t)) {
+      return true;
+    }
+    if (/^[A-Za-z][A-Za-z\s()/%.]{2,36}:\s*$/.test(t)) return true;
+    return false;
+  }
+
+  // Helper: find value on the SAME line after a label, falling back to next non-empty line if not another label
   function sameLineValue(labelRegex) {
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const m = line.match(labelRegex);
-      if (m && m[1] && m[1].trim()) return m[1].trim();
+      if (m && m[1] && m[1].trim()) {
+        const inlineVal = m[1].trim();
+        if (!looksLikeAnotherLabel(inlineVal)) return inlineVal;
+      }
       if (m && (!m[1] || !m[1].trim()) && i + 1 < lines.length) {
         const nxt = lines[i + 1].replace(/^[|:\s\-]+/, "").trim();
-        if (nxt) return nxt;
+        if (nxt && !looksLikeAnotherLabel(nxt)) return nxt;
       }
     }
     return null;
@@ -2513,7 +2532,7 @@ function loadBulkTesseract() {
   if (bulkTesseractPromise) return bulkTesseractPromise;
   bulkTesseractPromise = new Promise((resolve, reject) => {
     const s = document.createElement("script");
-    s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
     s.async = true;
     s.onload = () => {
       if (window.Tesseract) {
@@ -2566,9 +2585,14 @@ async function handleBulkFilesUpload(event) {
             const c = document.createElement("canvas");
             c.width = vp.width;
             c.height = vp.height;
-            await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
-            const res = await Tesseract.recognize(c, "eng", { tessedit_pageseg_mode: "6" });
-            if (res?.data?.text?.trim()) ocrPages.push(res.data.text.trim());
+            try {
+              await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+              const res = await Tesseract.recognize(c, "eng", { tessedit_pageseg_mode: "6" });
+              if (res?.data?.text?.trim()) ocrPages.push(res.data.text.trim());
+            } finally {
+              c.width = 0;
+              c.height = 0;
+            }
           }
           if (ocrPages.length) {
             collectedBlocks.push(ocrPages.join("\n---\n"));
@@ -3071,32 +3095,11 @@ function normalizeAssetKey(str) {
   return String(str || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 }
 
-function findExistingSavingsMatch(item) {
-  const tailMatch = (item.name || "").match(/(\d{3,6})\s*$/);
-  const tail = tailMatch ? tailMatch[1].slice(-4) : "";
-  const normName = normalizeAssetKey(item.name);
-  return state.savings.find(s => {
-    const existingTailMatch = (s.name || "").match(/(\d{3,6})\s*$/);
-    const existingTail = existingTailMatch ? existingTailMatch[1].slice(-4) : "";
-    const sameBank = (s.bankCode && item.bankCode && s.bankCode === item.bankCode) ||
-      normalizeAssetKey(s.bankName) === normalizeAssetKey(item.bankName);
-    if (tail && existingTail && tail === existingTail && sameBank) return true;
-    if (normName && normalizeAssetKey(s.name) === normName && sameBank) return true;
-    return false;
-  }) || null;
-}
-
-function findExistingFDMatch(item) {
-  const normLabel = normalizeAssetKey(item.label);
-  if (!normLabel || normLabel === "FD" || normLabel === "IMPORTEDFD") return null;
-  return state.fds.find(f => normalizeAssetKey(f.label) === normLabel) || null;
-}
-
 function commitAllBulkItems() {
   if (!bulkDraftItems.length) return;
   const pastMode = document.getElementById("bulk-past-mode").value;
   let savAdded = 0, savUpdated = 0;
-  let fdAdded = 0, fdUpdated = 0;
+  let fdAdded = 0, fdUpdated = 0, fdSkipped = 0;
 
   // 1. Add or update Savings Accounts first so newly imported FDs in the same batch can link to them
   for (const item of bulkDraftItems) {
@@ -3172,7 +3175,7 @@ function commitAllBulkItems() {
 
     const existingFD = findExistingFDMatch(item);
     if (existingFD) {
-      Object.assign(existingFD, {
+      const outcome = upsertExistingFD(existingFD, {
         memberId: item.memberId,
         bankCode: item.bankCode,
         bankName: item.bankName,
@@ -3187,24 +3190,17 @@ function commitAllBulkItems() {
         payoutMode: item.payoutMode,
         maturityInst: item.maturityInst,
         linkedSavingsId: linkedSav ? linkedSav.id : (existingFD.linkedSavingsId || ""),
-        receiptOverride: Number(item.receiptOverride) || 0,
-        status: "ACTIVE",
-        needsRateCheck: false
+        receiptOverride: Number(item.receiptOverride) || 0
+      }, {
+        keepCurrentOwner: !isGenericFDLabel(cleanLabel),
+        replayFromStart: effectivePastMode === "BACKFILL",
+        sourceTag: "Bulk"
       });
-      if (effectivePastMode === "BACKFILL") {
-        existingFD.currentValue = principal;
-        existingFD.totalCreditedInterest = 0;
-        existingFD.lastCreditedDate = startDate;
-        processFDUpTo(existingFD, state.trackerDate);
-      } else {
-        existingFD.currentValue = principal;
-        existingFD.lastCreditedDate = state.trackerDate;
-      }
-      addLedgerEntry(state.trackerDate, existingFD.memberId, "FD Updated (Bulk)", `Updated ${existingFD.bankName} — ${existingFD.label} @ ${rate}%`, formatINR(principal));
-      fdUpdated++;
+      if (outcome === "SKIPPED") fdSkipped++;
+      else fdUpdated++;
     } else {
       const newFD = {
-        id: "fd_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+        id: newId("fd"),
         memberId: item.memberId,
         bankCode: item.bankCode,
         bankName: item.bankName,
@@ -3230,10 +3226,11 @@ function commitAllBulkItems() {
   }
 
   bulkDraftItems = [];
+  deduplicateWholePortfolio(true);
   saveState();
   closeModal("bulk-modal");
   renderAll();
-  alert(`Import complete: ${fdAdded} FD(s) added, ${fdUpdated} FD(s) updated; ${savAdded} Savings added, ${savUpdated} Savings updated.`);
+  alert(`Import complete: ${fdAdded} FD(s) added, ${fdUpdated} FD(s) updated, ${fdSkipped} FD(s) skipped; ${savAdded} Savings added, ${savUpdated} Savings updated.`);
 }
 
 /* ============================================================================
@@ -3369,7 +3366,30 @@ async function findOrInitDrivePortfolioFile() {
   }
 }
 
+let gdriveConflictPaused = false;
+let gdriveLastBannerMsg = "";
+
+function setDriveConflictBanner(msg, show) {
+  const el = document.getElementById("drive-conflict-banner");
+  if (!el) return;
+  gdriveLastBannerMsg = msg || "";
+  if (show && msg) {
+    el.classList.remove("hidden");
+    el.innerHTML = `<span>☁️ <strong>Google Drive Sync Alert:</strong> ${esc(msg)}</span>
+      <div class="flex-wrap">
+        <button class="btn btn-sm btn-outline" onclick="pullStateFromGoogleDrive()">Pull Drive Version</button>
+        <button class="btn btn-sm btn-primary" onclick="gdriveConflictPaused=false; setDriveConflictBanner('', false); pushStateToGoogleDrive(false);">Force Push Local</button>
+      </div>`;
+  } else {
+    el.classList.add("hidden");
+  }
+}
+
 async function pushStateToGoogleDrive(silent) {
+  if (state?.demoMode) {
+    if (!silent) alert("Demo simulation data is never pushed to Google Drive.");
+    return;
+  }
   if (isReadOnlyViewer()) {
     if (!silent) alert("Cannot save changes while viewing a Read-Only shared portfolio.");
     return;
@@ -3380,6 +3400,24 @@ async function pushStateToGoogleDrive(silent) {
   }
 
   try {
+    if (gdriveCfg.fileId) {
+      const metaRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(gdriveCfg.fileId)}?fields=id,modifiedTime`, {
+        headers: { Authorization: `Bearer ${gdriveAccessToken}` }
+      });
+      if (metaRes.ok) {
+        const meta = await metaRes.json();
+        const remoteMod = meta.modifiedTime || "";
+        if (gdriveCfg.remoteModifiedTime && remoteMod && remoteMod !== gdriveCfg.remoteModifiedTime) {
+          if (silent) {
+            gdriveConflictPaused = true;
+            setDriveConflictBanner(`Remote Drive file changed (${remoteMod.slice(0, 19).replace("T", " ")}). Auto-sync paused to prevent overwriting remote edits.`, true);
+            return;
+          }
+          const proceed = confirm("Google Drive has a newer version than your last sync. Overwrite Drive with your local portfolio?");
+          if (!proceed) return;
+        }
+      }
+    }
     const metadata = {
       name: gdriveCfg.fileName || "nidhivault-portfolio.json",
       mimeType: "application/json"
@@ -3412,6 +3450,9 @@ async function pushStateToGoogleDrive(silent) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const savedFile = await res.json();
     gdriveCfg.fileId = savedFile.id;
+    if (savedFile.modifiedTime) gdriveCfg.remoteModifiedTime = savedFile.modifiedTime;
+    gdriveConflictPaused = false;
+    setDriveConflictBanner("", false);
     gdriveCfg.lastSyncTime = new Date().toLocaleString();
     saveDriveConfig();
     updateDriveModalUI();
@@ -3642,62 +3683,192 @@ function validateImportedState(obj) {
   return null;
 }
 
-function normalizeDepositKey(label) {
-  const raw = normalizeAssetKey(label);
-  return raw.replace(/^(?:FIXEDDEPOSIT|FD)/, "");
+let idCounterSeq = 0;
+function newId(prefix) {
+  idCounterSeq = (idCounterSeq + 1) % 100000;
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${prefix || "id"}_${Date.now()}_${idCounterSeq}_${rand}`;
 }
 
-function deduplicateWholePortfolio() {
-  if (!state || isReadOnlyViewer()) return;
-
-  // 1. Deduplicate Fixed Deposits by normalized deposit number / label OR identical bank + principal + start + maturity
-  const fdByKey = new Map();
-  const fdAttrSeen = new Map();
-  for (const fd of (state.fds || [])) {
-    const depKey = normalizeDepositKey(fd.label);
-    const isGeneric = !depKey || depKey === "IMPORTEDFD" || depKey === "SCANNEDFD";
-    const attrKey = `ATTR:${fd.bankCode || ""}:${Number(fd.principal || 0)}:${fd.startDate || ""}:${fd.maturityDate || ""}`;
-    const key = !isGeneric ? `DEP:${depKey}` : attrKey;
-
-    const existing = fdByKey.get(key) || (isGeneric ? null : fdAttrSeen.get(attrKey));
-    if (!existing) {
-      fdByKey.set(key, fd);
-      if (!isGeneric) fdAttrSeen.set(attrKey, fd);
-    } else {
-      const merged = Object.assign({}, existing, fd, { id: existing.id });
-      if (normalizeDepositKey(existing.label) && isGeneric) merged.label = existing.label;
-      const existingDepKey = normalizeDepositKey(merged.label);
-      const targetKey = existingDepKey && existingDepKey !== "IMPORTEDFD" && existingDepKey !== "SCANNEDFD"
-        ? `DEP:${existingDepKey}`
-        : attrKey;
-      fdByKey.set(targetKey, merged);
-      fdAttrSeen.set(attrKey, merged);
+function repairDuplicateIdsInState(targetState) {
+  if (!targetState) return;
+  const seen = new Set();
+  const arrays = [
+    ["m", targetState.members],
+    ["sav", targetState.savings],
+    ["fd", targetState.fds],
+    ["loy", targetState.loyalty],
+    ["tx", targetState.ledger]
+  ];
+  for (const [pfx, arr] of arrays) {
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) {
+      if (!item || typeof item !== "object") continue;
+      if (!item.id || seen.has(item.id)) {
+        item.id = newId(pfx);
+      }
+      seen.add(item.id);
     }
   }
-  state.fds = Array.from(new Set(fdByKey.values()));
+}
 
-  // 2. Deduplicate Savings Accounts by bank + tail digits / normalized name
+function isGenericFDLabel(label) {
+  const norm = normalizeAssetKey(label);
+  return !norm || norm === "IMPORTEDFD" || norm === "SCANNEDFD" || norm === "FD";
+}
+
+function normalizeDepositKey(label) {
+  const raw = normalizeAssetKey(label);
+  if (!raw) return "";
+  return raw.replace(/^(?:FIXEDDEPOSIT|DEPOSIT|FD)/, "");
+}
+
+function findExistingSavingsMatch(item) {
+  const tailMatch = (item.name || "").match(/(\d{3,6})\s*$/);
+  const tail = tailMatch ? tailMatch[1].slice(-4) : "";
+  const normName = normalizeAssetKey(item.name);
+  const memberId = item.memberId || "";
+  return state.savings.find(s => {
+    if (memberId && s.memberId && s.memberId !== memberId) return false;
+    const existingTailMatch = (s.name || "").match(/(\d{3,6})\s*$/);
+    const existingTail = existingTailMatch ? existingTailMatch[1].slice(-4) : "";
+    const sameBank = (s.bankCode && item.bankCode && s.bankCode === item.bankCode) ||
+      normalizeAssetKey(s.bankName) === normalizeAssetKey(item.bankName);
+    if (tail && existingTail && tail === existingTail && sameBank) return true;
+    if (normName && normalizeAssetKey(s.name) === normName && sameBank) return true;
+    return false;
+  }) || null;
+}
+
+function findExistingFDMatch(item) {
+  const depKey = normalizeDepositKey(item.label);
+  if (depKey && !isGenericFDLabel(item.label)) {
+    const byDep = state.fds.find(f => !isGenericFDLabel(f.label) && normalizeDepositKey(f.label) === depKey);
+    if (byDep) return byDep;
+  }
+  const memberId = item.memberId || "";
+  return state.fds.find(f =>
+    (!memberId || !f.memberId || f.memberId === memberId) &&
+    f.bankCode === item.bankCode &&
+    Number(f.principal) === Number(item.principal) &&
+    f.startDate === item.startDate &&
+    f.maturityDate === item.maturityDate
+  ) || null;
+}
+
+function upsertExistingFD(existingFD, incoming, opts) {
+  const options = opts || {};
+  const keepCurrentOwner = Boolean(options.keepCurrentOwner);
+  const isAlreadyRenewed = (existingFD.lastCreditedDate && incoming.startDate && existingFD.lastCreditedDate > incoming.startDate) ||
+    Boolean(existingFD.needsRateCheck);
+
+  if (existingFD.status === "CLOSED") {
+    addLedgerEntry(state.trackerDate, existingFD.memberId, "FD Import Skipped", `Skipped closed FD ${existingFD.bankName} — ${existingFD.label}`, formatINR(existingFD.principal));
+    return "SKIPPED";
+  }
+
+  const nextMemberId = keepCurrentOwner ? existingFD.memberId : (incoming.memberId || existingFD.memberId);
+  const nextStartDate = isAlreadyRenewed ? existingFD.startDate : incoming.startDate;
+  const nextMaturityDate = isAlreadyRenewed ? existingFD.maturityDate : incoming.maturityDate;
+  const nextTenureUnit = isAlreadyRenewed ? existingFD.tenureUnit : incoming.tenureUnit;
+  const nextTenureVal = isAlreadyRenewed ? existingFD.tenureVal : incoming.tenureVal;
+  const nextPrincipal = isAlreadyRenewed ? existingFD.principal : incoming.principal;
+
+  Object.assign(existingFD, {
+    memberId: nextMemberId,
+    bankCode: incoming.bankCode || existingFD.bankCode,
+    bankName: incoming.bankName || existingFD.bankName,
+    label: !isGenericFDLabel(incoming.label) ? incoming.label : existingFD.label,
+    principal: nextPrincipal,
+    rate: incoming.rate ?? existingFD.rate,
+    startDate: nextStartDate,
+    tenureUnit: nextTenureUnit,
+    tenureVal: nextTenureVal,
+    maturityDate: nextMaturityDate,
+    quarterStrategy: incoming.quarterStrategy || existingFD.quarterStrategy,
+    payoutMode: incoming.payoutMode || existingFD.payoutMode,
+    maturityInst: incoming.maturityInst || existingFD.maturityInst,
+    linkedSavingsId: incoming.linkedSavingsId || existingFD.linkedSavingsId || "",
+    receiptOverride: Number(incoming.receiptOverride) || 0,
+    needsRateCheck: existingFD.needsRateCheck || false
+  });
+
+  if (options.replayFromStart && !isAlreadyRenewed && (Number(existingFD.totalCreditedInterest || 0) === 0)) {
+    existingFD.currentValue = existingFD.principal;
+    existingFD.totalCreditedInterest = 0;
+    existingFD.lastCreditedDate = existingFD.startDate;
+    processFDUpTo(existingFD, state.trackerDate);
+  } else if (existingFD.currentValue < existingFD.principal) {
+    existingFD.currentValue = existingFD.principal;
+  }
+
+  const prefix = options.sourceTag ? `FD Updated (${options.sourceTag})` : "FD Updated";
+  addLedgerEntry(state.trackerDate, existingFD.memberId, prefix, `Updated ${existingFD.bankName} — ${existingFD.label} @ ${existingFD.rate}%`, formatINR(existingFD.principal));
+  return "UPDATED";
+}
+
+function deduplicateWholePortfolio(logToLedger) {
+  if (!state || isReadOnlyViewer()) return;
+  repairDuplicateIdsInState(state);
+  let mergedCount = 0;
+
+  // 1. Deduplicate FDs: distinct deposit numbers never merge; generic labels merge only when member+bank+principal+both dates match
+  const fdByKey = new Map();
+  const fdGenericByAttr = new Map();
+  for (const fd of (state.fds || [])) {
+    const depKey = normalizeDepositKey(fd.label);
+    const generic = isGenericFDLabel(fd.label) || !depKey;
+    const attrKey = `ATTR:${fd.memberId || ""}:${fd.bankCode || ""}:${Number(fd.principal || 0)}:${fd.startDate || ""}:${fd.maturityDate || ""}`;
+
+    if (!generic) {
+      const key = `DEP:${depKey}`;
+      const existing = fdByKey.get(key);
+      if (!existing) {
+        fdByKey.set(key, fd);
+      } else {
+        Object.assign(existing, {
+          bankCode: fd.bankCode || existing.bankCode,
+          bankName: fd.bankName || existing.bankName,
+          rate: fd.rate ?? existing.rate,
+          currentValue: Math.max(Number(existing.currentValue || 0), Number(fd.currentValue || 0)),
+          totalCreditedInterest: Math.max(Number(existing.totalCreditedInterest || 0), Number(fd.totalCreditedInterest || 0))
+        });
+        mergedCount++;
+      }
+    } else {
+      const existingGen = fdGenericByAttr.get(attrKey);
+      if (!existingGen) {
+        fdGenericByAttr.set(attrKey, fd);
+      } else {
+        existingGen.currentValue = Math.max(Number(existingGen.currentValue || 0), Number(fd.currentValue || 0));
+        existingGen.totalCreditedInterest = Math.max(Number(existingGen.totalCreditedInterest || 0), Number(fd.totalCreditedInterest || 0));
+        mergedCount++;
+      }
+    }
+  }
+  state.fds = [...fdByKey.values(), ...fdGenericByAttr.values()];
+
+  // 2. Deduplicate Savings Accounts per member + bank + tail/name without reassigning ownership
   const savByKey = new Map();
   for (const sav of (state.savings || [])) {
     const tailMatch = (sav.name || "").match(/(\d{3,6})\s*$/);
     const tail = tailMatch ? tailMatch[1].slice(-4) : "";
     const bankKey = sav.bankCode && sav.bankCode !== "CUSTOM" ? sav.bankCode : normalizeAssetKey(sav.bankName);
-    const key = tail ? `SAV:${bankKey}:TAIL:${tail}` : `SAV:${bankKey}:NAME:${normalizeAssetKey(sav.name)}`;
+    const key = tail
+      ? `SAV:${sav.memberId || ""}:${bankKey}:TAIL:${tail}`
+      : `SAV:${sav.memberId || ""}:${bankKey}:NAME:${normalizeAssetKey(sav.name)}`;
     const existing = savByKey.get(key);
     if (!existing) {
       savByKey.set(key, sav);
     } else {
-      // Prefer non-zero balance or higher balance when merging duplicate savings entries
       if (Number(sav.balance || 0) >= Number(existing.balance || 0)) {
-        savByKey.set(key, Object.assign({}, existing, sav, { id: existing.id }));
-      } else if (!existing.name && sav.name) {
-        existing.name = sav.name;
+        Object.assign(existing, { balance: sav.balance, rate: sav.rate ?? existing.rate, freq: sav.freq || existing.freq });
       }
+      mergedCount++;
     }
   }
   state.savings = Array.from(savByKey.values());
 
-  // Re-point any FD linkedSavingsId that pointed to a removed duplicate savings ID
   const validSavIds = new Set(state.savings.map(s => s.id));
   for (const fd of state.fds) {
     if (fd.linkedSavingsId && !validSavIds.has(fd.linkedSavingsId)) {
@@ -3706,7 +3877,7 @@ function deduplicateWholePortfolio() {
     }
   }
 
-  // 3. Deduplicate Loyalty Wallets by memberId + programCode + tier
+  // 3. Deduplicate Loyalty Wallets per member + programCode + tier
   const loyByKey = new Map();
   for (const loy of (state.loyalty || [])) {
     const key = `LOY:${loy.memberId || ""}:${loy.programCode || ""}:${loy.tier || ""}`;
@@ -3725,9 +3896,14 @@ function deduplicateWholePortfolio() {
       if ((loy.lastActivityDate || "") > (existing.lastActivityDate || "")) {
         existing.lastActivityDate = loy.lastActivityDate;
       }
+      mergedCount++;
     }
   }
   state.loyalty = Array.from(loyByKey.values());
+
+  if (logToLedger && mergedCount > 0) {
+    addLedgerEntry(state.trackerDate, state.members[0]?.id || "m_self", "Duplicates Merged", `Merged ${mergedCount} duplicate portfolio record(s) during import`, `${mergedCount} merged`);
+  }
 }
 
 function saveState(skipDriveSync) {
@@ -3735,7 +3911,6 @@ function saveState(skipDriveSync) {
     updateStorageBanners();
     return;
   }
-  deduplicateWholePortfolio();
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     storageFailed = false;
@@ -3745,7 +3920,7 @@ function saveState(skipDriveSync) {
   }
   updateStorageBanners();
 
-  if (!skipDriveSync && gdriveCfg.autoSync && gdriveAccessToken && Date.now() < gdriveTokenExpiry) {
+  if (!skipDriveSync && !state.demoMode && gdriveCfg.autoSync && gdriveAccessToken && Date.now() < gdriveTokenExpiry) {
     clearTimeout(gdriveAutoSyncTimer);
     gdriveAutoSyncTimer = setTimeout(() => pushStateToGoogleDrive(true), 1500);
   }
@@ -3775,6 +3950,7 @@ function loadState() {
       state.trackerDate = today;
     }
   }
+  repairDuplicateIdsInState(state);
   syncAllUpToTrackerDate();
   saveState();
 }
@@ -4140,36 +4316,63 @@ function toggleIncludePointsInNW() {
   renderAll();
 }
 
+let demoRealSnapshot = null;
+
+function ensureDemoSnapshot() {
+  if (!demoRealSnapshot) {
+    demoRealSnapshot = JSON.parse(JSON.stringify({ ...state, demoMode: false }));
+  }
+}
+
 function toggleDemoMode() {
-  state.demoMode = !state.demoMode;
   if (!state.demoMode) {
-    loadState();
+    ensureDemoSnapshot();
+    state.demoMode = true;
+    saveState(true);
   } else {
-    saveState();
+    resetToToday();
+    return;
   }
   renderAll();
 }
 
 function advanceDemoDays(days) {
+  ensureDemoSnapshot();
   if (!state.demoMode) state.demoMode = true;
-  state.trackerDate = addDaysISO(state.trackerDate, days);
+  const candidate = addDaysISO(state.trackerDate, days);
+  const floorDate = getTodayISO();
+  state.trackerDate = candidate < floorDate ? floorDate : candidate;
   syncAllUpToTrackerDate();
-  saveState();
+  saveState(true);
   renderAll();
 }
 
 function setDemoDate(newISO) {
   if (!newISO) return;
+  ensureDemoSnapshot();
   if (!state.demoMode) state.demoMode = true;
+  const floorDate = getTodayISO();
+  if (newISO < floorDate) {
+    alert(`Simulated date cannot be earlier than today (${floorDate}).`);
+    document.getElementById("demo-custom-date").value = state.trackerDate;
+    return;
+  }
   state.trackerDate = newISO;
   syncAllUpToTrackerDate();
-  saveState();
+  saveState(true);
   renderAll();
 }
 
 function resetToToday() {
-  state.demoMode = false;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, trackerDate: getTodayISO() }));
+  const today = getTodayISO();
+  if (demoRealSnapshot) {
+    state = Object.assign(defaultState(), demoRealSnapshot, { demoMode: false, trackerDate: today });
+    demoRealSnapshot = null;
+  } else {
+    state.demoMode = false;
+    state.trackerDate = today;
+  }
+  saveState(true);
   loadState();
   renderAll();
 }
@@ -4320,13 +4523,13 @@ function saveSavingsAccount(e) {
       Object.assign(existing, { memberId, bankCode, bankName, name, balance, rate, freq });
     }
   } else {
-    const dupSav = findExistingSavingsMatch({ bankCode, bankName, name });
+    const dupSav = findExistingSavingsMatch({ memberId, bankCode, bankName, name });
     if (dupSav) {
-      Object.assign(dupSav, { memberId, bankCode, bankName, name, balance, rate, freq });
-      addLedgerEntry(state.trackerDate, memberId, "Account Updated", `Updated existing ${bankName} (${name})`, formatINR(balance));
+      Object.assign(dupSav, { bankCode, bankName, name, balance, rate, freq });
+      addLedgerEntry(state.trackerDate, dupSav.memberId, "Account Updated", `Updated existing ${bankName} (${name})`, formatINR(balance));
     } else {
       state.savings.push({
-        id: "sav_" + Date.now(),
+        id: newId("sav"),
         memberId, bankCode, bankName, name, balance, rate, freq,
         lastCreditedDate: state.trackerDate
       });
@@ -4544,29 +4747,19 @@ function saveFixedDeposit(e) {
     const isPast = startDate < state.trackerDate;
     const pastMode = isPast ? document.getElementById("fd-past-mode").value : "BACKFILL";
 
-    const dupFD = findExistingFDMatch({ label }) || state.fds.find(f =>
-      f.bankCode === bankCode && Number(f.principal) === principal && f.startDate === startDate && f.maturityDate === maturityDate
-    );
+    const dupFD = findExistingFDMatch({ memberId, label, bankCode, principal, startDate, maturityDate });
     if (dupFD) {
-      Object.assign(dupFD, {
+      upsertExistingFD(dupFD, {
         memberId, bankCode, bankName, label, principal, rate, startDate,
         tenureUnit, tenureVal, maturityDate, quarterStrategy,
-        payoutMode, maturityInst, linkedSavingsId, receiptOverride,
-        status: "ACTIVE", needsRateCheck: false
+        payoutMode, maturityInst, linkedSavingsId, receiptOverride
+      }, {
+        keepCurrentOwner: !isGenericFDLabel(label),
+        replayFromStart: pastMode === "BACKFILL"
       });
-      if (pastMode === "BACKFILL") {
-        dupFD.currentValue = principal;
-        dupFD.totalCreditedInterest = 0;
-        dupFD.lastCreditedDate = startDate;
-        processFDUpTo(dupFD, state.trackerDate);
-      } else {
-        dupFD.currentValue = principal;
-        dupFD.lastCreditedDate = state.trackerDate;
-      }
-      addLedgerEntry(state.trackerDate, memberId, "FD Updated", `Updated existing ${bankName} — ${label} @ ${rate}%`, formatINR(principal));
     } else {
       const newFD = {
-        id: "fd_" + Date.now(),
+        id: newId("fd"),
         memberId, bankCode, bankName, label,
         principal,
         currentValue: principal,
@@ -4738,26 +4931,31 @@ function saveLoyaltyWallet(e) {
   } else {
     const dupLoy = state.loyalty.find(l => l.memberId === memberId && l.programCode === programCode && l.tier === tier);
     if (dupLoy) {
+      const oldPts = (dupLoy.batches || []).reduce((s, b) => s + (b.expired ? 0 : b.points), 0);
+      const delta = newTotalPts - oldPts;
       Object.assign(dupLoy, { programName, inrPerPoint, lastActivityDate: activityDate, birthMonth, policyOverride });
-      if (newTotalPts > 0) {
+      if (delta > 0) {
         dupLoy.batches.push({
-          id: "b_" + Date.now(),
+          id: newId("b"),
           earnedDate: activityDate,
-          points: newTotalPts,
+          points: delta,
           expired: false
         });
+        addLedgerEntry(state.trackerDate, memberId, "Loyalty Adjusted (+)", `${programName}: +${delta.toLocaleString("en-IN")} pts net total adjustment`, `+${delta.toLocaleString("en-IN")} pts`);
+      } else if (delta < 0) {
+        redeemFIFOBatches(dupLoy, Math.abs(delta));
+        addLedgerEntry(state.trackerDate, memberId, "Loyalty Adjusted (−)", `${programName}: -${Math.abs(delta).toLocaleString("en-IN")} pts net total adjustment`, `-${Math.abs(delta).toLocaleString("en-IN")} pts`);
       }
       processLoyaltyWalletUpTo(dupLoy, state.trackerDate);
-      addLedgerEntry(state.trackerDate, memberId, "Loyalty Merged", `Merged +${newTotalPts.toLocaleString("en-IN")} pts into ${programName}`, `+${newTotalPts.toLocaleString("en-IN")} pts`);
     } else {
       const newWallet = {
-        id: "loy_" + Date.now(),
+        id: newId("loy"),
         memberId, programCode, programName, tier, inrPerPoint,
         lastActivityDate: activityDate,
         birthMonth,
         policyOverride,
         batches: newTotalPts > 0 ? [{
-          id: "b_" + Date.now(),
+          id: newId("b"),
           earnedDate: activityDate,
           points: newTotalPts,
           expired: false
