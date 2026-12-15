@@ -2663,7 +2663,7 @@ function matchOrSuggestMember(text, fallbackMemberId) {
   if (/\bBAPPC5892Q\b/i.test(text) || /5869805762/.test(text) || /alka\s+chopra/i.test(text)) {
     let alka = state.members.find(m => /alka/i.test(m.name));
     if (!alka) {
-      alka = { id: "m_alka_" + Date.now(), name: "Alka Chopra", relation: "Mother" };
+      alka = { id: newId("m_alka"), name: "Alka Chopra", relation: "Mother" };
       state.members.push(alka);
     }
     return alka.id;
@@ -2691,15 +2691,39 @@ function matchOrSuggestMember(text, fallbackMemberId) {
   return fallbackMemberId;
 }
 
-function parseSingleBlockToItem(blockText, fallbackMemberId) {
-  const clean = blockText.trim();
-  if (!clean || clean.length < 8) return null;
+function stripBankBoilerplate(rawBlock) {
+  let s = (rawBlock || "").trim();
+  if (!s) return "";
+  // Strip IDFC FD Advice Terms & Conditions footer (starts at "1. Joint Account..." or "Please refer to https://www.idfcfirst...")
+  s = s.replace(/\n\s*(?:Please refer to https?:\/\/www\.idfcfirst\.[^\n]*|1\.\s*Joint Account with Mode of Operation\b)[\s\S]*$/i, "");
+  // Strip IndusInd FD Advice Terms & Conditions footer
+  s = s.replace(/\n\s*Terms and Conditions\b[\s\S]*$/i, "");
+  // Strip IDFC Savings Statement footer (IMPORTANT MESSAGE / COMMONLY USED ABBREVIATIONS)
+  s = s.replace(/\n\s*(?:IMPORTANT MESSAGE|IMPORTANT SAFETY TIPS|COMMONLY USED ABBREVIATIONS)\b[\s\S]*$/i, "");
+  // Strip IndusInd Savings Statement footer (computer generated statement / Acronyms)
+  s = s.replace(/\n\s*(?:This is a computer generated statement|Acronyms:)\b[\s\S]*$/i, "");
+  return s.trim();
+}
 
-  // Handle pipe-delimited Markdown table rows (e.g., | 10238672990 | 18-Jul-2025 | 18-Jul-2028 | 20,00,000.00 | 20,00,000.00 | 7.25% | Senior Citizen - Quarterly Payout |)
+function isLikelyLabelOnly(candidate) {
+  if (!candidate) return true;
+  const t = candidate.trim();
+  if (/^(?:type|account\s*type|deposit\s*type|bank(?:\s*name)?|holder(?:\s*name)?|customer\s*name|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fixed\s*deposit\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number)?|receipt\s*(?:no\.?|number)?|principal|deposit\s*amount|interest\s*rate|rate\s*of\s*interest|start\s*date|booking\s*date|date\s*of\s*deposit|deposit\s*start\s*date|tenure|period|deposit\s*period|maturity\s*date|date\s*of\s*maturity|maturity\s*(?:value|amount)|balance|available\s*balance|closing\s*balance)\s*[:=\-—|]*$/i.test(t)) {
+    return true;
+  }
+  if (/^[A-Za-z][A-Za-z\s()/%.]{2,36}:\s*$/.test(t)) return true;
+  return false;
+}
+
+function parseSingleBlockToItem(blockText, fallbackMemberId) {
+  const clean = stripBankBoilerplate(blockText);
+  if (!clean || clean.length < 12) return null;
+
+  // Handle pipe-delimited Markdown table rows
   if (clean.startsWith("|") && !/^\|[\s\-:|]+\|$/.test(clean) && !/Deposit\s*Number/i.test(clean)) {
     const cols = clean.split("|").map(c => c.trim()).filter((_, idx, arr) => idx > 0 && idx < arr.length - 1);
     if (cols.length >= 6) {
-      const depNo = cols[0].replace(/[^0-9]/g, "");
+      const depNo = cols[0].replace(/[^A-Za-z0-9X*•]/g, "");
       const startIso = normalizeExtractedDate(cols[1]) || state.trackerDate;
       const matIso = normalizeExtractedDate(cols[2]);
       const principal = Number(cols[3].replace(/[^0-9.]/g, "")) || 0;
@@ -2712,11 +2736,12 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
       const memberId = matchOrSuggestMember(clean, fallbackMemberId);
 
       return {
-        uid: "bulk_" + (depNo || Date.now()) + "_" + Math.random().toString(36).slice(2, 5),
+        uid: newId("bulk"),
         kind: "FD",
         memberId,
         bankCode: bank.code,
         bankName: bank.name,
+        accountNumber: depNo || "UNSPECIFIED",
         label: depNo ? `FD ${depNo}` : "Imported FD",
         principal: Math.round(principal * 100) / 100,
         rate,
@@ -2738,29 +2763,33 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     for (let i = 0; i < linesArr.length; i++) {
       const line = linesArr[i];
       const m = line.match(rx);
-      if (m && m[1] && m[1].trim()) return m[1].trim();
-      // If label matched at end of line without value after colon/pipe, check next non-empty line
+      if (m && m[1] && m[1].trim()) {
+        const inlineVal = m[1].trim();
+        if (!isLikelyLabelOnly(inlineVal)) return inlineVal;
+      }
       if (m && (!m[1] || !m[1].trim()) && i + 1 < linesArr.length) {
         const nxt = linesArr[i + 1].replace(/^[|:\s\-]+/, "").trim();
-        if (nxt) return nxt;
+        if (nxt && !isLikelyLabelOnly(nxt)) return nxt;
       }
     }
     return null;
   }
 
-  // Classify by Account Type / Deposit Type / structural cues (supports advices, statements & summaries)
-  const accountTypeVal = (sameLineVal(/(?:account\s*type|deposit\s*type|type)\b\s*[:=\-—|]*\s*([^\r\n|]+)/i) || "").toLowerCase();
-  const hasSavingsAccountType = /\bsavings\b/.test(accountTypeVal)
-    || /account\s*type\b\s*[:=\-—|]*\s*savings/i.test(clean)
-    || /savings\s*account\s*(?:summary|details)|transaction\s*history\s*for\s*savings\s*account|indus\s*pioneer/i.test(clean);
-  const hasFDAccountType = /\b(?:fixed\s*deposit|fd|term\s*deposit|stdr|tdr)\b/.test(accountTypeVal)
-    || /fixed\s*deposit\s*(?:advice|summary|details|receipt)?/i.test(clean)
-    || /deposit\s*type\b[\s\S]{0,40}?\b(?:fixed\s*deposit|fd|term\s*deposit)\b/i.test(clean)
-    || (/(?:deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number)|receipt\s*(?:no\.?|number))/i.test(clean)
-        && /(?:maturity\s*date|date\s*of\s*maturity|principal|deposit\s*amount)/i.test(clean));
+  // Classify strictly after stripping boilerplate
+  const accountTypeVal = (sameLineVal(/(?:^|\b)(?:account\s*type|deposit\s*type|type)\b\s*[:=\-—|]+\s*([^\r\n|]+)/i) || "").toLowerCase();
+  const hasExplicitSavingsHeader = /\bsavings\b/.test(accountTypeVal)
+    || /statement\s*of\s*account/i.test(clean)
+    || /savings\s*account\s*(?:summary|details)/i.test(clean)
+    || /transaction\s*history\s*for\s*savings\s*account/i.test(clean)
+    || /product\s*description\s*:\s*indus\s*pioneer/i.test(clean);
 
-  const isSavings = hasSavingsAccountType && !hasFDAccountType;
-  const isFD = hasFDAccountType && !hasSavingsAccountType;
+  const hasExplicitFDHeader = /\b(?:fixed\s*deposit|fd|term\s*deposit|stdr|tdr)\b/.test(accountTypeVal)
+    || /\bfixed\s*deposit\s*(?:advice|summary|details|receipt)\b/i.test(clean)
+    || (/(?:fixed\s*deposit\s*(?:no\.?|number|#)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#))\s*[:=\-—|]/i.test(clean)
+        && /(?:maturity\s*date|date\s*of\s*maturity|deposit\s*amount|principal)/i.test(clean));
+
+  const isSavings = hasExplicitSavingsHeader && !hasExplicitFDHeader;
+  const isFD = hasExplicitFDHeader && !hasExplicitSavingsHeader;
 
   if (!isFD && !isSavings) return null;
 
@@ -2768,27 +2797,52 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
   const memberId = matchOrSuggestMember(clean, fallbackMemberId);
 
   if (isSavings) {
-    const acctMatch = clean.match(/(?:account\s*(?:number|no\.?)|a\/c|acct|savings)\s*(?:\/\s*last\s*4\s*digits)?\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*[X*•]*(\d{4,16})/i)
-      || clean.match(/account\s*no\.[\s\S]{0,80}?\b(\d{6,18})\b/i);
-    const tail4 = acctMatch && acctMatch[1] ? acctMatch[1].slice(-4) : "";
-    const name = tail4 ? `Savings ••${tail4}` : "Imported Savings A/c";
-
-    let balance = 0;
-    const balRaw = sameLineVal(/(?:current\s*(?:\/\s*available)?\s*balance|available\s*balance|avl\.?\s*bal(?:ance)?|closing\s*balance|balance)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{1,20})/i);
-    if (balRaw) {
-      const numPart = balRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
-      if (numPart) balance = Math.max(0, Number(repairNumericToken(numPart[1]).replace(/[^0-9.]/g, "")) || 0);
+    // Extract actual numeric/masked account number (must contain at least 4 digits, never match words like "Account" or "Type")
+    let accountNumber = "";
+    const directAcct = clean.match(/(?:account\s*(?:no\.?|number)|a\/c\s*(?:no\.?|number)?)\s*[:=\-—|]+\s*([0-9X*•]{4,22})\b/i);
+    if (directAcct && /\d{4}/.test(directAcct[1])) {
+      accountNumber = directAcct[1].trim();
     }
-    if (!balance && /closing\s*balance/i.test(clean)) {
-      const cbMatch = clean.match(/closing\s*balance[\s\S]{0,120}?([0-9]{1,3}(?:,[0-9]{2,3})+\.[0-9]{2})/i);
-      if (cbMatch && cbMatch[1]) {
-        balance = Math.max(0, Number(cbMatch[1].replace(/,/g, "")) || 0);
+    if (!accountNumber) {
+      // Columnar table layout (e.g. IndusInd: "Account No. Account Type ...\n159654275027 INDUS PIONEER INR 0 969179.58")
+      const tableAcct = clean.match(/account\s*(?:no\.?|number)[^\n]*\n\s*([0-9X*•]{6,22})\b/i);
+      if (tableAcct && /\d{4}/.test(tableAcct[1])) {
+        accountNumber = tableAcct[1].trim();
       }
     }
+    if (!accountNumber) {
+      const anyAcct = clean.match(/(?:account\s*(?:number|no\.?)|a\/c|acct)\s*(?:\/\s*last\s*4\s*digits)?\s*[:=\-—|]*\s*[X*•]*(\d{4,18})\b/i);
+      if (anyAcct && anyAcct[1]) accountNumber = anyAcct[1].trim();
+    }
+    const digitsOnly = accountNumber.replace(/[^0-9]/g, "");
+    const tail4 = digitsOnly.length >= 4 ? digitsOnly.slice(-4) : "";
+    if (!accountNumber) accountNumber = tail4 ? `••${tail4}` : `${bank.code}-SAV`;
+    const name = tail4 ? `Savings ••${tail4}` : `Savings (${accountNumber})`;
+
+    let balance = 0;
+    // 1. Multi-column Opening/Debit/Credit/Closing Balance table (IDFC statement format)
+    const closingTableMatch = clean.match(/opening\s*balance[^\n]*closing\s*balance[^\n]*\n\s*([^\r\n]+)/i);
+    if (closingTableMatch && closingTableMatch[1]) {
+      const rowNums = [...closingTableMatch[1].matchAll(/([0-9]{1,3}(?:,[0-9]{2,3})*\.[0-9]{2}|[0-9]+\.[0-9]{2})/g)]
+        .map(m => Number(m[1].replace(/,/g, "")))
+        .filter(n => !isNaN(n));
+      if (rowNums.length > 0) {
+        balance = Math.max(0, rowNums[rowNums.length - 1]);
+      }
+    }
+    // 2. IndusInd Savings Summary row ("159654275027 INDUS PIONEER INR 0 969179.58")
     if (!balance) {
-      const colBalMatch = clean.match(/(?:indus\s*pioneer|inr)\s+\d+(?:\.\d+)?\s+([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+\.[0-9]{1,2})/i);
+      const colBalMatch = clean.match(/(?:indus\s*pioneer|inr)\s+[0-9,]+(?:\.[0-9]+)?\s+([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/i);
       if (colBalMatch && colBalMatch[1]) {
         balance = Math.max(0, Number(colBalMatch[1].replace(/,/g, "")) || 0);
+      }
+    }
+    // 3. Inline labeled balance ("Available Balance: INR 1,23,456.78")
+    if (!balance) {
+      const balRaw = sameLineVal(/(?:current\s*(?:\/\s*available)?\s*balance|available\s*balance|avl\.?\s*bal(?:ance)?|closing\s*balance|balance)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{1,20})/i);
+      if (balRaw) {
+        const numPart = balRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
+        if (numPart) balance = Math.max(0, Number(repairNumericToken(numPart[1]).replace(/[^0-9.]/g, "")) || 0);
       }
     }
     if (!balance) {
@@ -2799,12 +2853,6 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     const rates = extractInterestRates(clean, 1.0, 12.0);
     const rate = rates.length ? rates[0] : 3.0;
 
-    const fullAcctMatch = clean.match(/(?:account\s*(?:number|no\.?)|a\/c|acct)\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*([A-Za-z0-9X*•\-]{4,22})/i)
-      || clean.match(/account\s*no\.[\s\S]{0,80}?\b([0-9X*•]{5,20})\b/i);
-    const accountNumber = fullAcctMatch && fullAcctMatch[1]
-      ? fullAcctMatch[1].trim()
-      : (tail4 ? `••${tail4}` : `${bank.code}-SAV`);
-
     return {
       uid: newId("bulk"),
       kind: "SAVINGS",
@@ -2812,18 +2860,19 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
       bankCode: bank.code,
       bankName: bank.name,
       accountNumber,
-      name: tail4 ? `Savings ••${tail4}` : `Savings (${accountNumber})`,
+      name,
       balance: Math.round(balance * 100) / 100,
       rate,
       freq: bank.savFreq || "CALENDAR_QUARTER"
     };
   }
 
-  // Otherwise parse as Fixed Deposit (keyed uniquely by Fixed Deposit No / Deposit Number / Receipt Number)
-  const depNumRaw = sameLineVal(/(?:fixed\s*deposit\s*(?:no\.?|number|#)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\b\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*([A-Za-z0-9X*•]{4,22})/i);
+  // Parse Fixed Deposit
+  const depNumRaw = sameLineVal(/(?:fixed\s*deposit\s*(?:no\.?|number|#)|deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)|fd\s*(?:no\.?|number|a\/c|acct)?|receipt\s*(?:no\.?|number)?)\b\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([A-Za-z0-9X*•]{4,22})/i);
   const rawDepToken = depNumRaw ? depNumRaw.trim().split(/\s+/)[0] : "";
-  const cleanNum = rawDepToken ? repairNumericToken(rawDepToken).replace(/[^A-Za-z0-9]/g, "") : "";
-  const label = cleanNum.length >= 4 ? `FD ${cleanNum}` : "Imported FD";
+  const depositNumber = rawDepToken ? rawDepToken.replace(/[^A-Za-z0-9X*•]/g, "") : "";
+  const cleanNum = depositNumber ? repairNumericToken(depositNumber).replace(/[^A-Za-z0-9]/g, "") : "";
+  const label = depositNumber.length >= 4 ? `FD ${depositNumber}` : "Imported FD";
 
   let rate = 7.0;
   const rateRaw = sameLineVal(/(?:rate\s*of\s*interest|interest\s*rate|roi|rate)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|Ss.,]{1,7})\s*%?/i);
@@ -2837,12 +2886,12 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
 
   let principal = 0;
   let maturityVal = 0;
-  const depAmtRaw = sameLineVal(/(?:principal\s*(?:\/\s*deposit)?\s*(?:amt|amount)?|deposit\s*(?:amt|amount))\b\s*(?:\([^)]*\))?\s*[:=\-—|]*\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
+  const depAmtRaw = sameLineVal(/(?:principal\s*(?:\/\s*deposit)?\s*(?:amt|amount)?|deposit\s*(?:amt|amount))\b\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
   if (depAmtRaw) {
     const np = depAmtRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
     if (np) principal = Number(repairNumericToken(np[1]).replace(/[^0-9.]/g, "")) || 0;
   }
-  const matAmtRaw = sameLineVal(/maturity\s*(?:val(?:ue)?|amt|amount)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
+  const matAmtRaw = sameLineVal(/maturity\s*(?:val(?:ue)?|amt|amount)\s*(?:\*|(?:\([^)]*\)))?\s*[:=\-—|]+\s*(?:inr|rs\.?|₹)?\s*([0-9OolI|Ss,.\s]{2,20})/i);
   if (matAmtRaw) {
     const np = matAmtRaw.match(/([0-9OolI|Ss,]+(?:\.[0-9OolI|0-9]{1,2})?)/);
     if (np) maturityVal = Number(repairNumericToken(np[1]).replace(/[^0-9.]/g, "")) || 0;
@@ -2855,9 +2904,9 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
 
   let startDate = state.trackerDate;
   let matDate = null;
-  const startRaw = sameLineVal(/(?:start\s*(?:\/\s*booking)?\s*date|booking\s*date|date\s*of\s*deposit|deposit\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/.\s]{6,18})/i);
+  const startRaw = sameLineVal(/(?:deposit\s*start\s*date|start\s*(?:\/\s*booking)?\s*date|booking\s*date|date\s*of\s*deposit|deposit\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/.\s]{6,20})/i);
   if (startRaw) startDate = normalizeExtractedDate(startRaw) || startDate;
-  const matRaw = sameLineVal(/(?:date\s*of\s*maturity|maturity\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/.\s]{6,18})/i);
+  const matRaw = sameLineVal(/(?:date\s*of\s*maturity|maturity\s*date)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([0-9OolI|A-Za-z\-\/.\s]{6,20})/i);
   if (matRaw) matDate = normalizeExtractedDate(matRaw);
 
   const uniqueDates = extractDatesFromText(clean);
@@ -2867,7 +2916,7 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
   // Compound / standard tenure
   let tenureUnit = "MONTHS";
   let tenureVal = 12;
-  const periodRaw = sameLineVal(/(?:period|tenure|term)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([^\r\n]{2,40})/i);
+  const periodRaw = sameLineVal(/(?:deposit\s*period|period|tenure|term)\s*(?:\([^)]*\))?\s*[:=\-—|]+\s*([^\r\n]{2,40})/i);
   const scope = periodRaw || clean;
   const yrsM = scope.match(/\b(\d{1,3})\s*(?:years?|yrs?)\b/i);
   const mosM = scope.match(/\b(\d{1,4})\s*(?:months?|mos?|mths?)\b/i);
@@ -2894,12 +2943,16 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     if (d >= 7 && d <= 3650) { tenureUnit = "DAYS"; tenureVal = d; }
   }
 
-  // Cumulative vs Non-Cumulative
-  const isNonCum = /non[-\s]?cumulative|\bpaid\s*out\b|\bpayout\b|quarterly\s*(?:payout|frequency|interest)|monthly\s*(?:payout|frequency|interest)/i.test(clean);
-  const payoutMode = isNonCum ? "CREDIT_SAVINGS" : "REINVEST";
+  // Cumulative vs Non-Cumulative (uses stripped advice text — never T&C boilerplate!)
+  const payModeLine = (sameLineVal(/interest\s*(?:pay\s*mode|instructions?)\s*[:=\-—|]+\s*([^\r\n]+)/i) || "").toLowerCase();
+  const isExplicitReinvest = /re[-\s]?invest|\bcumulative\b/i.test(accountTypeVal + " " + payModeLine)
+    || (maturityVal > principal && principal > 0);
+  const isExplicitPayout = /non[-\s]?cumulative|\bpayout\b|\bpaid\s*out\b|\btransfer\b/i.test(accountTypeVal + " " + payModeLine)
+    || (maturityVal > 0 && principal > 0 && Math.abs(maturityVal - principal) < 1);
+  const payoutMode = isExplicitReinvest ? "REINVEST" : (isExplicitPayout ? "CREDIT_SAVINGS" : "REINVEST");
 
   let quarterStrategy = bank.fdStrategy || "BOOKING_ANNIVERSARY";
-  if (isNonCum && /monthly\s*(?:payout|frequency|interest|credit)/i.test(clean)) {
+  if (payoutMode === "CREDIT_SAVINGS" && /interest\s*frequency\s*[:=\-—|]+\s*monthly|monthly\s*payout/i.test(clean)) {
     quarterStrategy = "MONTHLY";
   }
 
@@ -2918,16 +2971,14 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
   const targetAcctFull = acctTargetMatch && acctTargetMatch[1] ? acctTargetMatch[1] : "";
   const targetTail4 = targetAcctFull ? targetAcctFull.slice(-4) : "";
 
-  const depositNumber = rawDepToken ? rawDepToken.replace(/[^A-Za-z0-9X*•]/g, "") : (cleanNum || "UNSPECIFIED");
-
   return {
     uid: newId("bulk"),
     kind: "FD",
     memberId,
     bankCode: bank.code,
     bankName: bank.name,
-    accountNumber: depositNumber,
-    label: cleanNum.length >= 4 ? `FD ${cleanNum}` : (depositNumber !== "UNSPECIFIED" ? `FD ${depositNumber}` : "Imported FD"),
+    accountNumber: depositNumber || "UNSPECIFIED",
+    label,
     principal: Math.round(principal * 100) / 100,
     rate,
     startDate,
@@ -2936,7 +2987,7 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
     quarterStrategy,
     payoutMode,
     maturityInst,
-    receiptOverride: maturityVal > principal ? maturityVal : 0,
+    receiptOverride: payoutMode === "REINVEST" && maturityVal > principal ? maturityVal : 0,
     targetAcctFull,
     targetTail4
   };
@@ -2946,26 +2997,26 @@ function splitBulkTextIntoBlocks(rawText) {
   const trimmed = (rawText || "").trim();
   if (!trimmed) return [];
 
-  // Strip standalone Terms & Conditions / safety footer blocks that follow advices
-  const stripped = trimmed.replace(/\n\s*Terms and Conditions\b[\s\S]*?(?=(?:\n\s*---|\n\s*(?:Mode of operations|FIXED DEPOSIT ADVICE|STATEMENT OF ACCOUNT|Account Statement)\b|$))/gi, "\n");
-
-  const coarseSections = /^\s*[-=*]{3,}\s*$/m.test(stripped)
-    ? stripped.split(/^\s*[-=*]{3,}\s*$/m).map(s => s.trim()).filter(Boolean)
-    : [stripped];
+  // 1. Split by explicit separator lines (---, ===, ***) first — each uploaded file is separated by "---"
+  const coarseSections = /^\s*[-=*]{3,}\s*$/m.test(trimmed)
+    ? trimmed.split(/^\s*[-=*]{3,}\s*$/m).map(s => s.trim()).filter(Boolean)
+    : [trimmed];
 
   const finalBlocks = [];
   for (const sec of coarseSections) {
+    // 2. If Markdown table rows exist in this section, extract each data row
     const tableRows = sec.split(/\r?\n/).map(l => l.trim()).filter(l => l.startsWith("|") && !/^\|[\s\-:|]+\|$/.test(l) && !/Deposit\s*Number/i.test(l));
     if (tableRows.length > 1) {
       finalBlocks.push(...tableRows);
       continue;
     }
 
-    const headerSplit = sec.split(/(?=(?:^|\n)\s*(?:###\s*)?(?:\*\*)?(?:\d+[\.\)]\s*)?(?:type\s*[:=\-]\s*(?:fixed\s*deposit|fd|savings)|fixed\s*deposit\s*(?:summary|advice|details|receipt|#\d)|savings\s*account\s*(?:summary|details|#\d)|(?:fixed\s*)?deposit\s*(?:\/\s*receipt)?\s*(?:no\.?|number|#)\s*[:=]))/i)
-      .map(s => s.trim())
-      .filter(Boolean);
-    if (headerSplit.length > 1) {
-      finalBlocks.push(...headerSplit);
+    // 3. Only sub-split a section if it contains MULTIPLE top-level document starts
+    //    (NEVER split on internal fields like "Deposit Number :", "Fixed Deposit No:", or "Fixed Deposit Advice" inside IndusInd advices!)
+    const docStartRx = /(?=(?:^|\n)\s*(?:###\s*)?(?:\*\*)?(?:\d+[\.\)]\s*)?(?:type\s*[:=\-]\s*(?:fixed\s*deposit|fd|savings\s*account)|FIXED\s+DEPOSIT\s+ADVICE\s*$|Mode\s+of\s+operations\s*:|STATEMENT\s+OF\s+ACCOUNT\s*$|Account\s+Statement\s*$))/gm;
+    const docSplit = sec.split(docStartRx).map(s => s.trim()).filter(Boolean);
+    if (docSplit.length > 1) {
+      finalBlocks.push(...docSplit);
     } else {
       finalBlocks.push(sec);
     }
@@ -2977,12 +3028,16 @@ function parseBulkMixedText(rawText, sourceLabel) {
   const blocks = splitBulkTextIntoBlocks(rawText);
   const fallbackMemberId = document.getElementById("bulk-default-member").value || state.members[0].id;
   const parsed = [];
+  let missingAcctCount = 0;
 
   const seenKeys = new Set();
   for (const b of blocks) {
     const item = parseSingleBlockToItem(b, fallbackMemberId);
     if (!item) continue;
     if (item.kind === "FD" && (!item.principal || item.principal <= 0)) continue;
+    if (!item.accountNumber || item.accountNumber === "UNSPECIFIED") {
+      missingAcctCount++;
+    }
     const acctKey = normalizeAssetKey(item.accountNumber || item.label || item.name);
     const dedupKey = item.kind === "FD"
       ? `FD:${item.bankCode || ""}:${acctKey}`
@@ -2995,9 +3050,10 @@ function parseBulkMixedText(rawText, sourceLabel) {
 
   bulkDraftItems = parsed;
   renderBulkPreviewList();
+  const warnNote = missingAcctCount > 0 ? ` (${missingAcctCount} item(s) missing an account/deposit number — please verify below)` : "";
   setBulkStatus(
     parsed.length
-      ? `Parsed ${parsed.length} item(s) from ${sourceLabel} (${parsed.filter(x => x.kind === "FD").length} FD, ${parsed.filter(x => x.kind === "SAVINGS").length} Savings). Review below and click Add All.`
+      ? `Parsed ${parsed.length} item(s) from ${sourceLabel} (${parsed.filter(x => x.kind === "FD").length} FD, ${parsed.filter(x => x.kind === "SAVINGS").length} Savings)${warnNote}. Review below and click Add All.`
       : `Could not detect FD or Savings blocks from ${sourceLabel}. Separate multiple items with '---' on its own line.`
   );
 }
@@ -3123,9 +3179,9 @@ function commitAllBulkItems() {
 
     const existingSav = findExistingSavingsMatch(item);
     if (existingSav) {
-      existingSav.memberId = item.memberId;
       existingSav.bankCode = item.bankCode;
       existingSav.bankName = item.bankName;
+      existingSav.accountNumber = (item.accountNumber || existingSav.accountNumber || cleanName).trim();
       existingSav.name = cleanName;
       existingSav.balance = cleanBalance;
       existingSav.rate = cleanRate;
@@ -3167,10 +3223,11 @@ function commitAllBulkItems() {
       : null;
     if (!linkedSav && item.targetTail4) {
       linkedSav = {
-        id: "sav_auto_" + item.targetTail4 + "_" + Math.random().toString(36).slice(2, 5),
+        id: newId("sav_auto"),
         memberId: item.memberId,
         bankCode: item.bankCode || "IDFC",
         bankName: item.bankName || "IDFC FIRST Bank",
+        accountNumber: item.targetAcctFull || `••${item.targetTail4}`,
         name: `Savings ••${item.targetTail4}`,
         balance: 0,
         rate: 3.0,
@@ -3193,6 +3250,7 @@ function commitAllBulkItems() {
         memberId: item.memberId,
         bankCode: item.bankCode,
         bankName: item.bankName,
+        accountNumber: (item.accountNumber || cleanLabel).trim(),
         label: cleanLabel,
         principal,
         rate,
@@ -3794,6 +3852,7 @@ function upsertExistingFD(existingFD, incoming, opts) {
     memberId: nextMemberId,
     bankCode: incoming.bankCode || existingFD.bankCode,
     bankName: incoming.bankName || existingFD.bankName,
+    accountNumber: (incoming.accountNumber && incoming.accountNumber !== "UNSPECIFIED") ? incoming.accountNumber : (existingFD.accountNumber || existingFD.label),
     label: !isGenericFDLabel(incoming.label) ? incoming.label : existingFD.label,
     principal: nextPrincipal,
     rate: incoming.rate ?? existingFD.rate,
@@ -3976,7 +4035,7 @@ function loadState() {
    ============================================================================ */
 function addLedgerEntry(dateISO, memberId, category, description, amountDisplay) {
   state.ledger.unshift({
-    id: "tx_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+    id: newId("tx"),
     date: dateISO,
     memberId: memberId || state.members[0]?.id || "m_self",
     category,
@@ -3995,7 +4054,7 @@ function resolveOrProvisionTargetSavings(fd) {
     return target;
   }
   const autoWallet = {
-    id: "sav_auto_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+    id: newId("sav_auto"),
     memberId: fd.memberId,
     bankCode: "CUSTOM",
     bankName: "Unclaimed Maturity & Interest Wallet",
@@ -4546,7 +4605,7 @@ function saveSavingsAccount(e) {
     } else {
       state.savings.push({
         id: newId("sav"),
-        memberId, bankCode, bankName, name, balance, rate, freq,
+        memberId, bankCode, bankName, accountNumber: name, name, balance, rate, freq,
         lastCreditedDate: state.trackerDate
       });
       addLedgerEntry(state.trackerDate, memberId, "Account Added", `Added ${bankName} (${name})`, formatINR(balance));
@@ -4776,7 +4835,7 @@ function saveFixedDeposit(e) {
     } else {
       const newFD = {
         id: newId("fd"),
-        memberId, bankCode, bankName, label,
+        memberId, bankCode, bankName, accountNumber: label, label,
         principal,
         currentValue: principal,
         totalCreditedInterest: 0,
@@ -4932,7 +4991,7 @@ function saveLoyaltyWallet(e) {
       });
       if (delta > 0) {
         wallet.batches.push({
-          id: "b_" + Date.now(),
+          id: newId("b"),
           earnedDate: activityDate,
           points: delta,
           expired: false
@@ -5040,7 +5099,7 @@ function submitLoyaltyTx(e) {
 
   if (type === "EARN" && amount > 0) {
     wallet.batches.push({
-      id: "b_" + Date.now(),
+      id: newId("b"),
       earnedDate: txDate,
       points: amount,
       expired: false
@@ -5095,7 +5154,7 @@ function addFamilyMember(e) {
   const relation = document.getElementById("fam-new-rel").value.trim();
   if (!name) return;
   state.members.push({
-    id: "m_" + Date.now(),
+    id: newId("m"),
     name,
     relation: relation || "Family"
   });
@@ -5273,7 +5332,6 @@ function updateStorageBanners() {
 }
 
 function renderAll() {
-  if (state && !isReadOnlyViewer()) deduplicateWholePortfolio();
   const cur = getActiveState();
   updateStorageBanners();
   updateDriveModalUI();
@@ -5358,9 +5416,10 @@ function renderOverview(savList, activeFDs, loyList, totalSavings, totalFDVal, t
   document.getElementById("alloc-fd-pct").textContent = `${fdPct}%`;
   document.getElementById("alloc-pts-pct").textContent = `${ptsPct}%`;
 
+  const curTrackerDate = getActiveState().trackerDate;
   const alerts = [];
   for (const fd of activeFDs) {
-    const dLeft = daysBetween(state.trackerDate, fd.maturityDate);
+    const dLeft = daysBetween(curTrackerDate, fd.maturityDate);
     if (dLeft >= 0 && dLeft <= 90) {
       alerts.push({
         days: dLeft,
@@ -5374,7 +5433,7 @@ function renderOverview(savList, activeFDs, loyList, totalSavings, totalFDVal, t
   for (const w of loyList) {
     for (const b of (w.batches || [])) {
       if (b.expired || b.points <= 0 || !b.expiryDate) continue;
-      const dLeft = daysBetween(state.trackerDate, b.expiryDate);
+      const dLeft = daysBetween(curTrackerDate, b.expiryDate);
       if (dLeft >= 0 && dLeft <= 90) {
         alerts.push({
           days: dLeft,
