@@ -1184,8 +1184,8 @@ const BANK_DIRECTORY = [
   { code: "ICICI", name: "ICICI Bank", group: "Private Sector Banks", keywords: ["icici"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.icicibank.com/personal-banking/deposits/fixed-deposit", note: "ICICI Bank compounds cumulative FDs quarterly from booking date; savings interest credits at calendar quarter-end (Mar/Jun/Sep/Dec)." },
   { code: "AXIS", name: "Axis Bank", group: "Private Sector Banks", keywords: ["axis"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.axisbank.com/retail/deposits/fixed-deposits", note: "Axis Bank aligns quarterly FD interest payouts/compounding to calendar quarter-ends (Mar 31, Jun 30, Sep 30, Dec 31) with pro-rata broken quarters." },
   { code: "KOTAK", name: "Kotak Mahindra Bank", group: "Private Sector Banks", keywords: ["kotak"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.kotak.com/en/personal-banking/deposits/fixed-deposit.html", note: "Kotak Mahindra Bank credits quarterly FD and savings interest at calendar quarter-ends." },
-  { code: "INDUSIND", name: "IndusInd Bank", group: "Private Sector Banks", keywords: ["indusind"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.indusind.com/in/en/personal/deposits/fixed-deposit.html", note: "IndusInd Bank compounds quarterly FDs every 3 months from booking date." },
-  { code: "IDFC", name: "IDFC FIRST Bank", group: "Private Sector Banks", keywords: ["idfc"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.idfcfirstbank.com/personal-banking/deposits/fixed-deposit", note: "IDFC FIRST Bank credits Savings Account interest MONTHLY (calendar month-end) and compounds FDs quarterly from booking date." },
+  { code: "INDUSIND", name: "IndusInd Bank", group: "Private Sector Banks", keywords: ["indusind", "induslnd", "indus pioneer", "indb0", "reachus@indusind"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.indusind.com/in/en/personal/deposits/fixed-deposit.html", note: "IndusInd Bank compounds quarterly FDs every 3 months from booking date." },
+  { code: "IDFC", name: "IDFC FIRST Bank", group: "Private Sector Banks", keywords: ["idfc", "idfcfirst", "idfb0", "first wealth"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_MONTH", verifiedDate: "2026-12", sourceUrl: "https://www.idfcfirstbank.com/personal-banking/deposits/fixed-deposit", note: "IDFC FIRST Bank credits Savings Account interest MONTHLY (calendar month-end) and compounds FDs quarterly from booking date." },
   { code: "YES", name: "YES Bank", group: "Private Sector Banks", keywords: ["yes bank", "yesbank"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.yesbank.in/personal-banking/yes-individual/deposits/fixed-deposit", note: "YES Bank compounds quarterly FDs on booking-date quarter anniversaries." },
   { code: "FEDERAL", name: "Federal Bank", group: "Private Sector Banks", keywords: ["federal"], fdStrategy: "CALENDAR_QUARTER", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.federalbank.co.in/fixed-deposits", note: "Federal Bank follows calendar quarter-end interest compounding/payouts." },
   { code: "RBL", name: "RBL Bank", group: "Private Sector Banks", keywords: ["rbl"], fdStrategy: "BOOKING_ANNIVERSARY", savFreq: "CALENDAR_QUARTER", verifiedDate: "2026-12", sourceUrl: "https://www.rblbank.com/personal-banking/deposits/fixed-deposits", note: "RBL Bank compounds quarterly FDs on 3-month anniversaries from deposit start date." },
@@ -2759,16 +2759,23 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
   }
 
   const linesArr = clean.split(/\r?\n/);
+  const COL2_STOP_RX = /\s+(?:Cust\s*ID|Branch(?:\s*Name)?|Deposit\s*(?:Number|No\.?)|Fixed\s*Deposit\s*No\.?|PAN|Nature\s*Of\s*Holding|Date\s*Of\s*Deposit|Deposit\s*Start\s*Date|Rate\s*Of\s*Interest|Maturity\s*(?:Value|Amount|Date|Instructions?)|Date\s*Of\s*Maturity|Transfer\s*Instruction|Interest\s*(?:Instructions?|Frequency|Pay\s*Mode)|Mode\s*of\s*operations)\s*\*?\s*[:=]/i;
+
+  function cleanColValue(val) {
+    if (!val) return "";
+    return val.split(COL2_STOP_RX)[0].trim();
+  }
+
   function sameLineVal(rx) {
     for (let i = 0; i < linesArr.length; i++) {
       const line = linesArr[i];
       const m = line.match(rx);
       if (m && m[1] && m[1].trim()) {
-        const inlineVal = m[1].trim();
-        if (!isLikelyLabelOnly(inlineVal)) return inlineVal;
+        const inlineVal = cleanColValue(m[1].trim());
+        if (inlineVal && !isLikelyLabelOnly(inlineVal)) return inlineVal;
       }
       if (m && (!m[1] || !m[1].trim()) && i + 1 < linesArr.length) {
-        const nxt = linesArr[i + 1].replace(/^[|:\s\-]+/, "").trim();
+        const nxt = cleanColValue(linesArr[i + 1].replace(/^[|:\s\-]+/, "").trim());
         if (nxt && !isLikelyLabelOnly(nxt)) return nxt;
       }
     }
@@ -2793,7 +2800,7 @@ function parseSingleBlockToItem(blockText, fallbackMemberId) {
 
   if (!isFD && !isSavings) return null;
 
-  const bank = detectBankFromText(clean);
+  const bank = detectBankFromText(blockText);
   const memberId = matchOrSuggestMember(clean, fallbackMemberId);
 
   if (isSavings) {
@@ -3038,9 +3045,12 @@ function parseBulkMixedText(rawText, sourceLabel) {
     if (!item.accountNumber || item.accountNumber === "UNSPECIFIED") {
       missingAcctCount++;
     }
+    const hasSpecificAcct = item.accountNumber && item.accountNumber !== "UNSPECIFIED" && !isGenericFDLabel(item.accountNumber);
     const acctKey = normalizeAssetKey(item.accountNumber || item.label || item.name);
     const dedupKey = item.kind === "FD"
-      ? `FD:${item.bankCode || ""}:${acctKey}`
+      ? (hasSpecificAcct
+          ? `FD:${item.bankCode || ""}:${acctKey}`
+          : `FD_ATTR:${item.bankCode || ""}:${item.principal}:${item.startDate}:${item.tenureVal}:${item.uid}`)
       : `SAV:${item.bankCode || ""}:${acctKey}`;
     if (!seenKeys.has(dedupKey)) {
       seenKeys.add(dedupKey);
